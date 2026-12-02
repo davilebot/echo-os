@@ -10,7 +10,7 @@ export async function middleware(request: NextRequest) {
   const session = await verifySessionToken(request.cookies.get(SESSION_COOKIE)?.value);
   const path = request.nextUrl.pathname;
   // O login e os links de convite e de nova senha abrem sem sessão.
-  const isLogin = path === '/entrar';
+  const isLogin = path === '/entrar' || path.startsWith('/definir-senha/');
 
   // A tela de login abre sempre: quem foi desativado tem cookie válido e precisa dela.
   if (!session && !isLogin) return NextResponse.redirect(new URL('/entrar', request.url));

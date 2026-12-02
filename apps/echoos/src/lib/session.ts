@@ -20,10 +20,11 @@ export const getMe = cache(async (): Promise<Me> => {
   const session = await verifySessionToken(store.get(SESSION_COOKIE)?.value);
   if (!session) redirect('/entrar');
   const [row] = await db
-    .select({ id: people.id, name: people.name, email: people.email, active: people.active, role: roles.key, roleName: roles.name })
+    .select({ id: people.id, name: people.name, email: people.email, active: people.active, version: people.sessionVersion, role: roles.key, roleName: roles.name })
     .from(people)
     .innerJoin(roles, eq(roles.id, people.roleId))
     .where(eq(people.id, session.uid));
-  if (!row || !row.active) redirect('/entrar');
+  // Senha trocada ou acesso desativado: a sessão antiga deixa de valer.
+  if (!row || !row.active || row.version !== session.v) redirect('/entrar');
   return { id: row.id, name: row.name, email: row.email, role: row.role as Role, roleName: row.roleName };
 });

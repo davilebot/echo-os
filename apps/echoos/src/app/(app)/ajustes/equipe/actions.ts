@@ -6,6 +6,7 @@ import { revalidatePath } from 'next/cache';
 import { db } from '@/db';
 import { auditLog, departments, memberships, people, projects, projectTemplates, roles, services, statuses, tasks, templateSteps } from '@/db/schema';
 import { canConfigure } from '@/lib/access';
+import { baseUrl, newToken } from '@/lib/access-links';
 import { todayISO } from '@/lib/format';
 import { getMe } from '@/lib/session';
 
@@ -111,5 +112,80 @@ export async function deleteTeam(id: number): Promise<Result> {
   if (svc) return { ok: false, error: 'Há serviços ligados a esse time. Pode renomear, mas não apagar.' };
   await db.delete(departments).where(eq(departments.id, id));
   revalidatePath('/ajustes/equipe');
+  return { ok: true };
+}
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+async function linkFor(personId: number) {
+  const { token, hash, expiresAt } = newToken();
+  await db.update(people).set({ setupTokenHash: hash, setupTokenExpiresAt: expiresAt }).where(eq(people.id, personId));
+  return `${await baseUrl()}/definir-senha/${token}`;
+}
+
+/**
+ * Nova pessoa: entra sem senha e recebe um link para criar a dela. O link vale
+ * 7 dias e uma vez só. Mande pelo canal que preferir.
+ */
+export async function createPerson(input: { name: string; email: string; roleId: number; departmentId: number; title: string; supervisorId: number | null }): Promise<Result & { link?: string }> {
+  const me = await getMe();
+  if (!canConfigure(me)) return { ok: false, error: 'Só a diretoria cadastra pessoas.' };
+  const name = input.name.trim();
+  const email = input.email.trim().toLowerCase();
+  if (!name) return { ok: false, error: 'Dê o nome da pessoa.' };
+  if (!EMAIL.test(email)) return { ok: false, error: 'Email inválido.' };
+  const [dup] = await db.select({ id: people.id }).from(people).where(eq(people.email, email));
+  if (dup) return { ok: false, error: 'Já existe alguém com esse email.' };
+  const [role] = await db.select({ id: roles.id }).from(roles).where(eq(roles.id, input.roleId));
+  if (!role) return { ok: false, error: 'Escolha o papel.' };
+  const [dep] = await db.select({ id: departments.id }).from(departments).where(eq(departments.id, input.departmentId));
+  if (!dep) return { ok: false, error: 'Escolha o time.' };
+  const [person] = await db.insert(people).values({ name, email, roleId: role.id }).returning({ id: people.id });
+  await db.insert(memberships).values({ personId: person.id, departmentId: dep.id, title: input.title.trim() || null, supervisorId: input.supervisorId });
+  await db.insert(auditLog).values({ entityType: 'pessoa', entityId: person.id, field: 'criada', after: email as never, actorId: me.id });
+  const link = await linkFor(person.id);
+  revalidatePath('/ajustes/equipe');
+  return { ok: true, link };
+}
+
+/** Gera um link novo de acesso: serve para quem perdeu o convite ou esqueceu a senha. */
+export async function accessLink(personId: number): Promise<Result & { link?: string }> {
+  const me = await getMe();
+  if (!canConfigure(me)) return { ok: false, error: 'Só a diretoria gera links de acesso.' };
+  const [person] = await db.select({ active: people.active }).from(people).where(eq(people.id, personId));
+  if (!person?.active) return { ok: false, error: 'Reative a pessoa antes de gerar o link.' };
+  await db.insert(auditLog).values({ entityType: 'pessoa', entityId: personId, field: 'link_de_acesso', actorId: me.id });
+  return { ok: true, link: await linkFor(personId) };
+}
+
+/** Nome e email. Trocar o email muda o login da pessoa. */
+export async function updateIdentity(personId: number, input: { name?: string; email?: string }): Promise<Result> {
+  const me = await getMe();
+  if (!canConfigure(me)) return { ok: false, error: 'Só a diretoria mexe nos dados de acesso.' };
+  const patch: { name?: string; email?: string } = {};
+  if (input.name !== undefined) {
+    if (!input.name.trim()) return { ok: false, error: 'O nome não pode ficar vazio.' };
+    patch.name = input.name.trim();
+  }
+  if (input.email !== undefined) {
+    const email = input.email.trim().toLowerCase();
+    if (!EMAIL.test(email)) return { ok: false, error: 'Email inválido.' };
+    const [dup] = await db.select({ id: people.id }).from(people).where(eq(people.email, email));
+    if (dup && dup.id !== personId) return { ok: false, error: 'Já existe alguém com esse email.' };
+    patch.email = email;
+  }
+  await db.update(people).set(patch).where(eq(people.id, personId));
+  revalidatePath('/ajustes/equipe');
+  return { ok: true };
+}
+
+/** Desativar tira o acesso na hora (as sessões abertas caem). O histórico fica. */
+export async function setActive(personId: number, active: boolean): Promise<Result> {
+  const me = await getMe();
+  if (!canConfigure(me)) return { ok: false, error: 'Só a diretoria desativa pessoas.' };
+  if (personId === me.id) return { ok: false, error: 'Você não pode desativar o seu próprio acesso.' };
+  await db.update(people).set({ active, sessionVersion: sql`${people.sessionVersion} + 1`, ...(active ? {} : { setupTokenHash: null, setupTokenExpiresAt: null }) }).where(eq(people.id, personId));
+  await db.insert(auditLog).values({ entityType: 'pessoa', entityId: personId, field: active ? 'reativada' : 'desativada', actorId: me.id });
+  revalidatePath('/', 'layout');
   return { ok: true };
 }

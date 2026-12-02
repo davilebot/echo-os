@@ -52,6 +52,7 @@ export function TabBar({ inbox, settings }: ShellProps) {
             {settings ? <Link href="/financeiro" className="flex h-11 items-center gap-3 rounded-inner px-3 text-[14px] hover:bg-hover"><Icon name="dinheiro" /> Financeiro</Link> : null}
             <Link href="/conhecimento" className="flex h-11 items-center gap-3 rounded-inner px-3 text-[14px] hover:bg-hover"><Icon name="livro" /> Conhecimento</Link>
             {settings ? <Link href="/ajustes" className="flex h-11 items-center gap-3 rounded-inner px-3 text-[14px] hover:bg-hover"><Icon name="ajustes" /> Ajustes</Link> : null}
+            <Link href="/conta" className="flex h-11 items-center gap-3 rounded-inner px-3 text-[14px] hover:bg-hover"><Icon name="pessoas" /> Minha conta</Link>
             <div className="flex items-center justify-between px-3 pt-2">
               <ThemeSegmented />
               <form action={logout}><button type="submit" className="h-9 cursor-pointer rounded-ctl px-3 text-[13px] text-fg-2 hover:bg-hover">Sair</button></form>

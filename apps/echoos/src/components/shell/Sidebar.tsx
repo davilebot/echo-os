@@ -87,10 +87,10 @@ export function Sidebar({ me, inbox, myTasks, settings }: ShellProps) {
 
       <div className="mt-1 flex items-center gap-2.5 rounded-ctl p-1.5">
         <span className="grid size-[30px] shrink-0 place-items-center rounded-full bg-[#d8e3f0] text-[12px] font-semibold text-[#27415f]">{initials(me.name)}</span>
-        <span className="grid min-w-0 flex-1 leading-tight">
+        <Link href="/conta" title="Minha conta" className="grid min-w-0 flex-1 rounded-sm leading-tight hover:underline">
           <b className="truncate text-[12.5px] font-medium">{me.name}</b>
           <small className="text-[11px] text-fg-4">{me.roleName}</small>
-        </span>
+        </Link>
         <ThemeChoice />
         <form action={logout}>
           <button type="submit" aria-label="Sair" title="Sair" className="grid size-7 cursor-pointer place-items-center rounded-sm text-fg-3 hover:bg-fill-soft hover:text-fg">
