@@ -2,16 +2,34 @@
 
 O Easypanel puxa o código do GitHub (repositório `davilebot/echohub-workspace`, pasta `apps/echoos`), monta o container pelo `Dockerfile` e, a cada subida, faz sozinho três coisas: atualiza o banco, configura o banco se ele estiver vazio e liga o app. Nenhuma senha fica no código; tudo vai nas variáveis do Easypanel.
 
+## No mesmo projeto do EchoEngagement
+
+O EchoOS pode morar no projeto que já tem o EchoEngagement. Ele entra como **dois serviços novos**, com nomes próprios, ao lado dos que já existem:
+
+| Serviço | De quem é | O que fazer |
+| --- | --- | --- |
+| `app` | EchoEngagement | **Não mexer** |
+| `db` | EchoEngagement | **Não mexer**. Não use este banco para o EchoOS |
+| `echoos` | EchoOS | Criar (passo 2) |
+| `echoos-db` | EchoOS | Criar (passo 1) |
+
+Por que um Postgres separado e não um banco dentro do `db` que já existe: assim um sistema nunca enxerga os dados do outro, cada um tem o próprio backup e dá para atualizar, reiniciar ou apagar um sem risco para o outro. O custo é só um pouco mais de memória na VPS.
+
+Cuidados:
+* Não mude variáveis, domínio nem fonte do serviço `app`.
+* Não cole a `DATABASE_URL` do `db` do Engagement no EchoOS. A do EchoOS sempre termina em `echoos-db`.
+* Use um domínio próprio para o EchoOS (por exemplo `os.echohub.com.br`), diferente do domínio do Engagement.
+
 ## 1. Banco
 
-1. No Easypanel, abra (ou crie) o projeto, por exemplo `echo`.
+1. No Easypanel, abra o projeto do EchoEngagement.
 2. Clique em **+ Service** e escolha **Postgres**. Nome: `echoos-db`. Crie.
-3. Na tela do serviço, copie a **Internal Connection URL**. Ela tem a cara de `postgres://postgres:SENHA@echo_echoos-db:5432/echo`.
+3. Na tela do serviço `echoos-db`, copie a **Internal Connection URL**. Ela tem a cara de `postgres://postgres:SENHA@PROJETO_echoos-db:5432/PROJETO`, onde PROJETO é o nome do projeto no Easypanel.
 4. Em **Backups**, ligue um backup diário. É a cópia de segurança de todos os dados da Echo.
 
 ## 2. App
 
-1. **+ Service**, escolha **App**. Nome: `echoos`.
+1. No mesmo projeto, **+ Service**, escolha **App**. Nome: `echoos` (não use `app`, que é do Engagement).
 2. Em **Source**, escolha **GitHub** e preencha:
    * Owner: `davilebot`
    * Repository: `echohub-workspace`
@@ -21,7 +39,7 @@ O Easypanel puxa o código do GitHub (repositório `davilebot/echohub-workspace`
 4. Em **Environment**, cole e ajuste:
 
 ```
-DATABASE_URL=postgres://postgres:SENHA@echo_echoos-db:5432/echo
+DATABASE_URL=a Internal Connection URL do echoos-db (passo 1)
 AUTH_SECRET=um texto aleatório com pelo menos 32 caracteres
 APP_URL=https://os.echohub.com.br
 ADMIN_NAME=Davi
