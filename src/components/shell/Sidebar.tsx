@@ -30,7 +30,7 @@ export const MAIN: Array<{ href: string; label: string; icon: IconName; count?: 
 
 function NavLink({ href, label, icon, count, hot }: { href: string; label: string; icon?: IconName; count?: number; hot?: boolean }) {
   const pathname = usePathname();
-  const active = pathname === href || (href !== '/inicio' && pathname.startsWith(`${href}/`));
+  const active = pathname === href || (href !== '/inicio' && pathname.startsWith(`${href}/`)) || (href === '/clientes' && pathname.startsWith('/contratos'));
   return (
     <Link
       href={href}

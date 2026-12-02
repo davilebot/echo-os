@@ -5,7 +5,7 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 
 import { db } from '@/db';
-import { accounts, auditLog, contracts, healthSignals, interactions, organizations, people, taxonomyValues } from '@/db/schema';
+import { accounts, auditLog, contractChanges, contracts, healthSignals, interactions, organizations, people, taxonomyValues } from '@/db/schema';
 import { canSeeAccount } from '@/lib/access';
 import { todayISO } from '@/lib/format';
 import { getMe } from '@/lib/session';
@@ -17,15 +17,29 @@ const ISO = /^\d{4}-\d{2}-\d{2}$/;
  * Novo cliente: empresa, conta e contrato de uma vez. Os serviços entram
  * depois, na aba Serviços e contrato, e é isso que dispara as rotinas.
  */
-export async function createClient(input: { tradeName: string; cnpj: string; city: string; uf: string; segmentId: number | null; ownerId: number; startOn: string; endOn: string; autoRenew: boolean }): Promise<Result & { id?: number }> {
+export type ContractInput = { startOn: string; endOn: string; autoRenew: boolean; billingDay: number | null; loyaltyMonths: number | null; adjustIndex: 'IPCA' | 'IGPM' | 'fixo' | 'nenhum' | null; adjustMonth: number | null; documentUrl: string };
+
+function contractError(c: ContractInput): string | null {
+  if (!ISO.test(c.startOn)) return 'Escolha a data de início do contrato.';
+  if (c.endOn && (!ISO.test(c.endOn) || c.endOn <= c.startOn)) return 'O fim do contrato precisa ser depois do início.';
+  if (c.billingDay !== null && (!Number.isInteger(c.billingDay) || c.billingDay < 1 || c.billingDay > 28)) return 'O dia de cobrança vai de 1 a 28.';
+  if (c.loyaltyMonths !== null && (!Number.isInteger(c.loyaltyMonths) || c.loyaltyMonths < 0 || c.loyaltyMonths > 120)) return 'Fidelidade em meses, de 0 a 120.';
+  if (c.adjustMonth !== null && (!Number.isInteger(c.adjustMonth) || c.adjustMonth < 1 || c.adjustMonth > 12)) return 'Mês do reajuste de 1 a 12.';
+  if (c.documentUrl && !/^https?:\/\//.test(c.documentUrl)) return 'O link do contrato precisa começar com http.';
+  return null;
+}
+
+const contractValues = (c: ContractInput) => ({ startOn: c.startOn, endOn: c.endOn || null, autoRenew: c.autoRenew, billingDay: c.billingDay, loyaltyMonths: c.loyaltyMonths, adjustIndex: c.adjustIndex, adjustMonth: c.adjustMonth, documentUrl: c.documentUrl.trim() || null });
+
+export async function createClient(input: { tradeName: string; cnpj: string; city: string; uf: string; segmentId: number | null; ownerId: number; contract: ContractInput }): Promise<Result & { id?: number }> {
   const me = await getMe();
   if (me.role !== 'diretoria') return { ok: false, error: 'Por enquanto só a diretoria cadastra clientes.' };
   const tradeName = input.tradeName.trim();
   if (!tradeName) return { ok: false, error: 'Dê o nome do cliente.' };
   const cnpj = input.cnpj.replace(/\D/g, '') || null;
   if (cnpj && cnpj.length !== 14) return { ok: false, error: 'O CNPJ precisa ter 14 números.' };
-  if (!ISO.test(input.startOn)) return { ok: false, error: 'Escolha a data de início do contrato.' };
-  if (input.endOn && (!ISO.test(input.endOn) || input.endOn <= input.startOn)) return { ok: false, error: 'O fim do contrato precisa ser depois do início.' };
+  const bad = contractError(input.contract);
+  if (bad) return { ok: false, error: bad };
   const [owner] = await db.select({ id: people.id }).from(people).where(and(eq(people.id, input.ownerId), eq(people.active, true)));
   if (!owner) return { ok: false, error: 'Escolha quem é o dono da conta.' };
   if (cnpj) {
@@ -36,7 +50,7 @@ export async function createClient(input: { tradeName: string; cnpj: string; cit
   const id = await db.transaction(async (tx) => {
     const [org] = await tx.insert(organizations).values({ tradeName, cnpj, city: input.city.trim() || null, uf: input.uf.trim().toUpperCase().slice(0, 2) || null, segmentId: input.segmentId }).returning();
     const [account] = await tx.insert(accounts).values({ organizationId: org.id, ownerId: input.ownerId }).returning();
-    const [contract] = await tx.insert(contracts).values({ accountId: account.id, title: `Contrato ${tradeName}`, signedOn: input.startOn, startOn: input.startOn, endOn: input.endOn || null, autoRenew: input.autoRenew }).returning();
+    const [contract] = await tx.insert(contracts).values({ accountId: account.id, title: `Contrato ${tradeName}`, signedOn: input.contract.startOn, ...contractValues(input.contract) }).returning();
     await tx.insert(auditLog).values({ entityType: 'contrato', entityId: contract.id, field: 'criado', after: tradeName as never, actorId: me.id });
     return account.id;
   });
@@ -76,6 +90,29 @@ export async function resolveSignal(signalId: number): Promise<Result> {
   if (!(await canSeeAccount(me, signal.accountId))) return { ok: false, error: 'Sem acesso a este cliente.' };
   await db.update(healthSignals).set({ resolvedAt: new Date() }).where(eq(healthSignals.id, signalId));
   await db.insert(auditLog).values({ entityType: 'conta', entityId: signal.accountId, field: 'sinal_resolvido', before: signal.level as never, actorId: me.id });
+  revalidatePath('/', 'layout');
+  return { ok: true };
+}
+
+/**
+ * Edita o contrato. Pausar ou encerrar fica no histórico do contrato e tira o
+ * contrato das cobranças futuras do financeiro (que só gera para contrato ativo).
+ */
+export async function updateContract(contractId: number, input: ContractInput & { status: 'ativo' | 'pausado' | 'encerrado' }): Promise<Result> {
+  const me = await getMe();
+  const [contract] = await db.select().from(contracts).where(eq(contracts.id, contractId));
+  if (!contract) return { ok: false, error: 'Contrato não encontrado.' };
+  const [account] = await db.select({ ownerId: accounts.ownerId }).from(accounts).where(eq(accounts.id, contract.accountId));
+  if (me.role !== 'diretoria' && account?.ownerId !== me.id) return { ok: false, error: 'Só a diretoria ou o dono da conta mexe no contrato.' };
+  const bad = contractError(input);
+  if (bad) return { ok: false, error: bad };
+  const today = todayISO();
+  await db.update(contracts).set({ ...contractValues(input), status: input.status, closedOn: input.status === 'encerrado' ? contract.closedOn ?? today : null }).where(eq(contracts.id, contractId));
+  if (input.status !== contract.status) {
+    const kind = input.status === 'pausado' ? 'pausa' : input.status === 'encerrado' ? 'encerramento' : 'retomada';
+    await db.insert(contractChanges).values({ contractId, kind, effectiveOn: today, authorId: me.id });
+  }
+  await db.insert(auditLog).values({ entityType: 'contrato', entityId: contractId, field: 'editado', before: contract.status as never, after: input.status as never, actorId: me.id });
   revalidatePath('/', 'layout');
   return { ok: true };
 }

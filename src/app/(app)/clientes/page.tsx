@@ -7,6 +7,7 @@ import { money, shortDate } from '@/lib/format';
 import { getMe } from '@/lib/session';
 import { and, asc, eq } from 'drizzle-orm';
 import { NewClientButton } from '@/components/clients/ClientForms';
+import { ClientsNav } from '@/components/clients/ClientsNav';
 import { db } from '@/db';
 import { people, taxonomyValues } from '@/db/schema';
 import { HEALTH_TONE, STATUS_TONE } from '@/lib/tones';
@@ -35,7 +36,8 @@ export default async function ClientesPage() {
           </>
         }
       />
-      <div className="mx-auto w-full max-w-[1180px] px-5 pt-4 pb-36 md:px-12">
+      <div className="mx-auto grid w-full max-w-[1180px] grid-cols-[minmax(0,1fr)] gap-6 px-5 pt-4 pb-36 md:px-12">
+        <ClientsNav current="clientes" />
         {!accounts.length ? (
           <EmptyState icon="empresa" title="Nenhum cliente visível" description="Você vê os clientes que são seus ou que foram compartilhados com você." />
         ) : (

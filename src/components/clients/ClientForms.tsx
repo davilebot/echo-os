@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useState, useTransition, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
-import { createClient, logInteraction, raiseSignal, resolveSignal } from '@/app/(app)/account-actions';
+import { createClient, logInteraction, raiseSignal, resolveSignal, updateContract, type ContractInput } from '@/app/(app)/account-actions';
 import { cx } from '@/components/cx';
 import { useToast } from '@/components/toast';
 import { Button } from '@/components/ui';
@@ -37,6 +37,54 @@ function Sheet({ title, onClose, children }: { title: string; onClose: () => voi
   );
 }
 
+const num = (v: FormDataEntryValue | null) => (v === null || String(v).trim() === '' ? null : Number(v));
+
+function readContract(form: FormData): ContractInput {
+  const idx = String(form.get('adjustIndex') ?? '');
+  return {
+    startOn: String(form.get('startOn') ?? ''),
+    endOn: String(form.get('endOn') ?? ''),
+    autoRenew: form.get('autoRenew') === 'on',
+    billingDay: num(form.get('billingDay')),
+    loyaltyMonths: num(form.get('loyaltyMonths')),
+    adjustIndex: idx === 'IPCA' || idx === 'IGPM' || idx === 'fixo' ? idx : idx === 'nenhum' ? 'nenhum' : null,
+    adjustMonth: num(form.get('adjustMonth')),
+    documentUrl: String(form.get('documentUrl') ?? ''),
+  };
+}
+
+export type ContractValues = { startOn: string; endOn: string | null; autoRenew: boolean; billingDay: number | null; loyaltyMonths: number | null; adjustIndex: string | null; adjustMonth: number | null; documentUrl: string | null };
+
+/** Os campos do contrato: os mesmos no cadastro e na edição. Alimentam o financeiro. */
+function ContractFields({ value }: { value?: ContractValues }) {
+  return (
+    <>
+      <Label text="Início"><input name="startOn" type="date" required defaultValue={value?.startOn ?? todayISO()} className={field} /></Label>
+      <Label text="Fim"><input name="endOn" type="date" defaultValue={value?.endOn ?? ''} className={field} /></Label>
+      <Label text="Dia de cobrança"><input name="billingDay" type="number" min={1} max={28} placeholder="ex.: 10" defaultValue={value?.billingDay ?? ''} className={field} /></Label>
+      <Label text="Fidelidade, em meses"><input name="loyaltyMonths" type="number" min={0} max={120} placeholder="sem fidelidade" defaultValue={value?.loyaltyMonths ?? ''} className={field} /></Label>
+      <Label text="Reajuste">
+        <select name="adjustIndex" defaultValue={value?.adjustIndex ?? ''} className={field}>
+          <option value="">Não definido</option>
+          <option value="IPCA">IPCA</option>
+          <option value="IGPM">IGPM</option>
+          <option value="fixo">Fixo</option>
+          <option value="nenhum">Sem reajuste</option>
+        </select>
+      </Label>
+      <Label text="Mês do reajuste"><input name="adjustMonth" type="number" min={1} max={12} placeholder="1 a 12" defaultValue={value?.adjustMonth ?? ''} className={field} /></Label>
+      <Label text="Link do contrato assinado" className="sm:col-span-2"><input name="documentUrl" type="url" placeholder="https://" defaultValue={value?.documentUrl ?? ''} className={field} /></Label>
+      <label className="flex items-center gap-2.5 text-[13.5px] sm:col-span-2">
+        <input name="autoRenew" type="checkbox" defaultChecked={value?.autoRenew} className="size-4 accent-[var(--pri)]" /> Renova sozinho no fim
+      </label>
+    </>
+  );
+}
+
+function SectionTitle({ children }: { children: ReactNode }) {
+  return <h3 className="caps pt-2 sm:col-span-2">{children}</h3>;
+}
+
 export function NewClientButton({ people, segments, meId }: { people: Option[]; segments: Option[]; meId: number }) {
   const [open, setOpen] = useState(false);
   const [pending, start] = useTransition();
@@ -57,14 +105,13 @@ export function NewClientButton({ people, segments, meId }: { people: Option[]; 
                   uf: String(form.get('uf') ?? ''),
                   segmentId: Number(form.get('segmentId')) || null,
                   ownerId: Number(form.get('ownerId')),
-                  startOn: String(form.get('startOn') ?? ''),
-                  endOn: String(form.get('endOn') ?? ''),
-                  autoRenew: form.get('autoRenew') === 'on',
+                  contract: readContract(form),
                 });
                 if (r && !r.ok) toast(r.error);
               })
             }
           >
+            <SectionTitle>Empresa</SectionTitle>
             <Label text="Nome do cliente" className="sm:col-span-2"><input name="tradeName" required autoFocus className={field} /></Label>
             <Label text="CNPJ"><input name="cnpj" inputMode="numeric" placeholder="só números" className={field} /></Label>
             <Label text="Segmento">
@@ -80,12 +127,9 @@ export function NewClientButton({ people, segments, meId }: { people: Option[]; 
                 {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
             </Label>
-            <Label text="Início do contrato"><input name="startOn" type="date" required defaultValue={todayISO()} className={field} /></Label>
-            <Label text="Fim do contrato"><input name="endOn" type="date" className={field} /></Label>
-            <label className="flex items-center gap-2.5 text-[13.5px] sm:col-span-2">
-              <input name="autoRenew" type="checkbox" className="size-4 accent-[var(--pri)]" /> Renova sozinho no fim
-            </label>
-            <p className="text-[12.5px] leading-relaxed text-fg-3 sm:col-span-2">Depois de salvar, você vai para a aba de serviços para incluir o que o cliente contratou. É lá que as rotinas começam.</p>
+            <SectionTitle>Contrato</SectionTitle>
+            <ContractFields />
+            <p className="text-[12.5px] leading-relaxed text-fg-3 sm:col-span-2">Depois de salvar, você vai para o contrato do cliente para incluir os serviços com o valor de cada um. Os serviços disparam as rotinas e geram as cobranças no Financeiro.</p>
             <div className="flex justify-end gap-2 sm:col-span-2">
               <Button variant="ghost" onClick={() => setOpen(false)}>Cancelar</Button>
               <Button type="submit" disabled={pending}>{pending ? 'Salvando…' : 'Criar cliente'}</Button>
@@ -174,6 +218,48 @@ export function ClientActions({ accountId, types, reasons, signals }: { accountI
             <div className="flex justify-end gap-2 sm:col-span-2">
               <Button variant="ghost" onClick={() => setOpen(null)}>Fechar</Button>
               <Button type="submit" disabled={pending}>Abrir sinal</Button>
+            </div>
+          </form>
+        </Sheet>
+      ) : null}
+    </>
+  );
+}
+
+export function EditContractButton({ contractId, status, value }: { contractId: number; status: string; value: ContractValues }) {
+  const [open, setOpen] = useState(false);
+  const [pending, start] = useTransition();
+  const toast = useToast();
+  const router = useRouter();
+  return (
+    <>
+      <Button variant="secondary" size="sm" onClick={() => setOpen(true)}>Editar contrato</Button>
+      {open ? (
+        <Sheet title="Editar contrato" onClose={() => setOpen(false)}>
+          <form
+            className="grid gap-5 sm:grid-cols-2"
+            action={(form) =>
+              start(async () => {
+                const st = String(form.get('status'));
+                const r = await updateContract(contractId, { ...readContract(form), status: st === 'pausado' || st === 'encerrado' ? st : 'ativo' });
+                if (!r.ok) return toast(r.error);
+                toast('Contrato salvo.');
+                setOpen(false);
+                router.refresh();
+              })
+            }
+          >
+            <Label text="Situação" className="sm:col-span-2">
+              <select name="status" defaultValue={status === 'rascunho' ? 'ativo' : status} className={field}>
+                <option value="ativo">Ativo</option>
+                <option value="pausado">Pausado: não gera cobrança enquanto estiver assim</option>
+                <option value="encerrado">Encerrado</option>
+              </select>
+            </Label>
+            <ContractFields value={value} />
+            <div className="flex justify-end gap-2 sm:col-span-2">
+              <Button variant="ghost" onClick={() => setOpen(false)}>Cancelar</Button>
+              <Button type="submit" disabled={pending}>Salvar contrato</Button>
             </div>
           </form>
         </Sheet>

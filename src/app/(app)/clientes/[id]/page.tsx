@@ -21,7 +21,7 @@ import { db } from '@/db';
 import { services as servicesTable } from '@/db/schema';
 import { routineTracks } from '@/lib/routine-engine';
 import { and, asc, eq, isNull, sql } from 'drizzle-orm';
-import { ClientActions } from '@/components/clients/ClientForms';
+import { ClientActions, EditContractButton } from '@/components/clients/ClientForms';
 import { healthSignals, taxonomyValues } from '@/db/schema';
 import { AddService, OwnerSelect } from './ServiceControls';
 
@@ -29,7 +29,7 @@ import { AddService, OwnerSelect } from './ServiceControls';
 const TABS = [
   { key: 'visao', label: 'Visão geral' },
   { key: 'tarefas', label: 'Tarefas' },
-  { key: 'servicos', label: 'Serviços e contrato' },
+  { key: 'servicos', label: 'Contrato e serviços' },
   { key: 'entregas', label: 'Entregas' },
   { key: 'icp', label: 'ICP' },
   { key: 'historico', label: 'Histórico' },
@@ -191,7 +191,7 @@ export default async function ClientePage({ params, searchParams }: { params: Pr
 
         {tab === 'servicos' ? (
           <Suspense>
-            <ServicesTab id={id} detail={detail} money$={money$} today={today} />
+            <ServicesTab id={id} detail={detail} money$={money$} today={today} me={me} />
           </Suspense>
         ) : null}
 
@@ -453,7 +453,7 @@ function Connections({ detail }: { detail: AccountDetail }) {
   );
 }
 
-async function ServicesTab({ id, detail, money$, today }: { id: number; detail: AccountDetail; money$: boolean; today: string }) {
+async function ServicesTab({ id, detail, money$, today, me }: { id: number; detail: AccountDetail; money$: boolean; today: string; me: Me }) {
   const [options, catalog] = await Promise.all([
     taskOptions(),
     db.select({ id: servicesTable.id, name: servicesTable.name, billing: servicesTable.billingDefault, routines: sql<number>`(select count(*) from project_templates r where r.service_id = "services"."id")::int` }).from(servicesTable).where(sql`${servicesTable.active}`).orderBy(asc(servicesTable.name)),
@@ -462,7 +462,72 @@ async function ServicesTab({ id, detail, money$, today }: { id: number; detail: 
   const items = detail.contracts.flatMap((c) => c.items.map((i) => ({ ...i, contract: c })));
   const tracks = await Promise.all(detail.projects.filter((p) => p.contractItemId).map(async (p) => ({ project: p, tracks: await routineTracks(db, p.id) })));
   return (
-    <div className="grid gap-4">
+    <div className="grid gap-5">
+      {detail.contracts.length ? null : <EmptyState icon="contrato" title="Sem contrato" description="Este cliente ainda não tem contrato. Ele nasce junto com o cliente, em Novo cliente." />}
+      {detail.contracts.map((c) => {
+        const monthly = c.items.filter((i) => i.billing === 'mensal' && (!i.endOn || i.endOn >= today)).reduce((sum, i) => sum + i.amountCents, 0);
+        const canEdit = me.role === 'diretoria' || detail.account.ownerId === me.id;
+        return (
+          <Card
+            key={c.id}
+            title={<span className="flex items-center gap-3">Contrato<Badge tone={c.status === 'ativo' ? 'green' : c.status === 'pausado' ? 'amber' : 'gray'} dot>{c.status === 'ativo' ? 'Ativo' : c.status === 'pausado' ? 'Pausado' : c.status === 'encerrado' ? 'Encerrado' : 'Rascunho'}</Badge></span>}
+            actions={canEdit ? <EditContractButton contractId={c.id} status={c.status} value={{ startOn: c.startOn, endOn: c.endOn, autoRenew: c.autoRenew, billingDay: c.billingDay, loyaltyMonths: c.loyaltyMonths, adjustIndex: c.adjustIndex, adjustMonth: c.adjustMonth, documentUrl: c.documentUrl }} /> : null}
+            footer={
+              money$ && c.status === 'ativo' ? (
+                <span>
+                  Cada serviço mensal vira uma cobrança prevista {c.billingDay ? `todo dia ${c.billingDay}` : 'todo mês (dia 10 até você definir o dia de cobrança)'} no{' '}
+                  <Link href="/financeiro/receber" className="font-medium text-accent hover:underline">Financeiro</Link>.
+                </span>
+              ) : c.status === 'pausado' ? 'Pausado: não gera cobrança nem conta na mensalidade enquanto estiver assim.' : null
+            }
+          >
+            <div className="grid gap-x-10 md:grid-cols-2">
+              <div>
+                {money$ ? <Prop icon="dinheiro" label="Mensalidade">{money(monthly)}</Prop> : null}
+                <Prop icon="calendario" label="Vigência">{shortDate(c.startOn)} até {c.endOn ? shortDate(c.endOn) : 'sem data'}</Prop>
+                <Prop icon="setas" label="Renovação">{c.autoRenew ? 'Automática' : 'Manual'}</Prop>
+                <Prop icon="relogio" label="Fidelidade">{c.loyaltyMonths ? `${c.loyaltyMonths} meses` : 'Sem fidelidade'}</Prop>
+              </div>
+              <div>
+                <Prop icon="calendario" label="Dia de cobrança">{c.billingDay ? `Dia ${c.billingDay}` : <span className="text-fg-4">Não definido</span>}</Prop>
+                <Prop icon="dinheiro" label="Reajuste">{c.adjustIndex && c.adjustIndex !== 'nenhum' ? `${c.adjustIndex === 'fixo' ? 'Fixo' : c.adjustIndex}${c.adjustMonth ? `, em ${['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'][c.adjustMonth - 1]}` : ''}` : c.adjustIndex === 'nenhum' ? 'Sem reajuste' : <span className="text-fg-4">Não definido</span>}</Prop>
+                <Prop icon="pagina" label="Documento">{c.documentUrl ? <a href={c.documentUrl} target="_blank" rel="noreferrer" className="text-accent hover:underline">Abrir contrato</a> : <span className="text-fg-4">Sem link</span>}</Prop>
+                {c.endOn && c.status === 'ativo' ? <Prop icon="aviso" label="Termina em">{plural(daysBetween(today, c.endOn), 'dia', 'dias')}</Prop> : null}
+              </div>
+            </div>
+            {c.items.length && money$ ? (
+              <>
+                <h3 className="mt-6 mb-3 text-[13px] font-semibold">Itens do contrato</h3>
+                <ul className="grid gap-2 text-[13.5px]">
+                  {c.items.map((i) => (
+                    <li key={i.id} className="flex flex-wrap items-baseline gap-x-4 gap-y-1 rounded-inner bg-sunken px-4 py-3">
+                      <b className="min-w-0 flex-1 font-medium">{i.service}</b>
+                      <span className="text-fg-3">desde {shortDate(i.startOn)}{i.endOn ? ` até ${shortDate(i.endOn)}` : ''}</span>
+                      <span className="tabular-nums">{money(i.amountCents)} <span className="text-fg-3">{BILLING_LABEL[i.billing]}</span></span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : null}
+            {c.changes.length ? (
+              <>
+                <h3 className="mt-6 mb-3 text-[13px] font-semibold">Histórico do contrato</h3>
+                <ul className="grid gap-2 text-[13px]">
+                  {c.changes.map((ch) => (
+                    <li key={ch.id} className="flex flex-wrap gap-3">
+                      <span className="w-20 text-fg-3 tabular-nums">{shortDate(ch.on)}</span>
+                      <b className="font-medium capitalize">{ch.kind}</b>
+                      {money$ && ch.before !== null ? <span className="tabular-nums">{money(ch.before)} para {money(ch.after)}</span> : null}
+                      {ch.note ? <span className="text-fg-3">{ch.note}</span> : null}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : null}
+          </Card>
+        );
+      })}
+      <h2 className="mt-4 px-1 font-display text-[19px] font-semibold tracking-[-0.02em]">Serviços contratados</h2>
       {items.map((i) => {
         const pj = tracks.find((t) => t.project.contractItemId === i.id);
         return (
@@ -489,37 +554,6 @@ async function ServicesTab({ id, detail, money$, today }: { id: number; detail: 
         );
       })}
       <AddService accountId={id} ownerId={detail.account.ownerId} services={catalog} people={people} />
-      {detail.contracts.map((c) => (
-        <Card key={c.id} title={`Contrato · ${c.title}`} actions={<Badge tone={c.status === 'ativo' ? 'green' : 'gray'} dot>{c.status === 'ativo' ? 'Ativo' : c.status}</Badge>}>
-          <div className="grid gap-x-10 md:grid-cols-2">
-            <div>
-              <Prop icon="calendario" label="Vigência">{shortDate(c.startOn)} a {shortDate(c.endOn)}</Prop>
-              <Prop icon="relogio" label="Fidelidade">{c.loyaltyMonths ? `${c.loyaltyMonths} meses` : 'Sem fidelidade'}</Prop>
-              <Prop icon="setas" label="Renovação">{c.autoRenew ? 'Automática' : 'Manual'}</Prop>
-            </div>
-            <div>
-              <Prop icon="dinheiro" label="Reajuste">{c.adjustIndex ? `${c.adjustIndex.toUpperCase()}${c.adjustMonth ? `, mês ${c.adjustMonth}` : ''}` : 'Não definido'}</Prop>
-              <Prop icon="calendario" label="Dia de cobrança">{c.billingDay ?? 'Não definido'}</Prop>
-              {c.endOn && c.status === 'ativo' ? <Prop icon="aviso" label="Termina em">{plural(daysBetween(today, c.endOn), 'dia', 'dias')}</Prop> : null}
-            </div>
-          </div>
-          {c.changes.length ? (
-            <>
-              <h3 className="mt-4 mb-2 text-[13px] font-semibold">Histórico do contrato</h3>
-              <ul className="grid gap-1 text-[13px]">
-                {c.changes.map((ch) => (
-                  <li key={ch.id} className="flex flex-wrap gap-2">
-                    <span className="w-20 text-fg-3 tabular-nums">{shortDate(ch.on)}</span>
-                    <b className="font-medium capitalize">{ch.kind}</b>
-                    {money$ && ch.before !== null ? <span className="tabular-nums">{money(ch.before)} para {money(ch.after)}</span> : null}
-                    {ch.note ? <span className="text-fg-3">{ch.note}</span> : null}
-                  </li>
-                ))}
-              </ul>
-            </>
-          ) : null}
-        </Card>
-      ))}
     </div>
   );
 }
