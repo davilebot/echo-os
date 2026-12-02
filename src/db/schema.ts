@@ -475,7 +475,7 @@ export const timeEntries = pgTable('time_entries', {
   minutes: integer('minutes').notNull(),
 });
 
-export type EntityType = 'conta' | 'contrato' | 'tarefa' | 'projeto' | 'pagina' | 'contato' | 'pessoa' | 'interacao' | 'entrega' | 'organizacao';
+export type EntityType = 'conta' | 'contrato' | 'tarefa' | 'projeto' | 'pagina' | 'contato' | 'pessoa' | 'interacao' | 'entrega' | 'organizacao' | 'lancamento' | 'recorrencia';
 
 export const comments = pgTable(
   'comments',
@@ -586,42 +586,126 @@ export const deliveryReviews = pgTable('delivery_reviews', {
    Financeiro
    ========================================================================= */
 
+/** Árvore de categorias configurável. `nature` separa custo fixo de variável; `isTax` marca imposto sobre receita (DRE). */
 export const finCategories = pgTable('fin_categories', {
   id: serial('id').primaryKey(),
   name: text('name').notNull(),
   kind: text('kind').$type<'receita' | 'despesa'>().notNull(),
   parentId: integer('parent_id'),
+  nature: text('nature').$type<'fixa' | 'variavel'>(),
+  isTax: boolean('is_tax').notNull().default(false),
+  position: integer('position').notNull().default(0),
+  active: boolean('active').notNull().default(true),
 });
 
 export const costCenters = pgTable('cost_centers', {
   id: serial('id').primaryKey(),
   name: text('name').notNull(),
   kind: text('kind').$type<'servico' | 'conta' | 'estrutura'>().notNull(),
+  serviceId: integer('service_id').references(() => services.id),
+  active: boolean('active').notNull().default(true),
 });
 
-export const ledgerEntries = pgTable('ledger_entries', {
+export type FinAccountKind = 'banco' | 'asaas' | 'cartao' | 'caixa';
+
+/** Onde o dinheiro está ou por onde passa. Saldo = inicial + baixas de receita − baixas de despesa. */
+export const finAccounts = pgTable('fin_accounts', {
+  id: serial('id').primaryKey(),
+  name: text('name').notNull(),
+  kind: text('kind').$type<FinAccountKind>().notNull(),
+  openingCents: cents('opening_cents').notNull().default(0),
+  openingOn: date('opening_on').notNull().defaultNow(),
+  /** Cartão: dia de fechamento e de vencimento da fatura. */
+  closingDay: smallint('closing_day'),
+  dueDay: smallint('due_day'),
+  position: integer('position').notNull().default(0),
+  active: boolean('active').notNull().default(true),
+});
+
+/** Gasto ou entrada fixa que gera um lançamento previsto por período. */
+export const finRecurrences = pgTable('fin_recurrences', {
   id: serial('id').primaryKey(),
   kind: text('kind').$type<'receita' | 'despesa'>().notNull(),
   title: text('title').notNull(),
   categoryId: integer('category_id').notNull().references(() => finCategories.id),
   costCenterId: integer('cost_center_id').references(() => costCenters.id),
-  amountCents: cents('amount_cents').notNull(),
-  accrualMonth: date('accrual_month').notNull(),
-  dueOn: date('due_on').notNull(),
-  accountId: integer('account_id').references(() => accounts.id),
-  contractId: integer('contract_id').references(() => contracts.id),
-  contractItemId: integer('contract_item_id').references(() => contractItems.id),
+  finAccountId: integer('fin_account_id').references(() => finAccounts.id),
   supplierId: integer('supplier_id').references(() => organizations.id),
-  origin: text('origin').$type<'manual' | 'contrato' | 'importacao'>().notNull().default('manual'),
+  accountId: integer('account_id').references(() => accounts.id),
+  amountCents: cents('amount_cents').notNull(),
+  frequency: text('frequency').$type<'mensal' | 'anual'>().notNull().default('mensal'),
+  dayOfMonth: smallint('day_of_month').notNull().default(5),
+  startOn: date('start_on').notNull(),
+  endOn: date('end_on'),
+  active: boolean('active').notNull().default(true),
   createdById: integer('created_by_id').notNull().references(() => people.id),
   createdAt: created(),
 });
 
+/**
+ * Lançamento: previsto até ter baixas que somem o valor. Cancelar guarda motivo
+ * e autor; nada se apaga. Os lançamentos gerados por contrato e por recorrência
+ * são únicos por origem e mês, então gerar de novo nunca duplica.
+ */
+export const ledgerEntries = pgTable(
+  'ledger_entries',
+  {
+    id: serial('id').primaryKey(),
+    kind: text('kind').$type<'receita' | 'despesa'>().notNull(),
+    title: text('title').notNull(),
+    categoryId: integer('category_id').notNull().references(() => finCategories.id),
+    costCenterId: integer('cost_center_id').references(() => costCenters.id),
+    amountCents: cents('amount_cents').notNull(),
+    accrualMonth: date('accrual_month').notNull(),
+    dueOn: date('due_on').notNull(),
+    /** Conta financeira prevista (de onde sai ou para onde entra). */
+    finAccountId: integer('fin_account_id').references(() => finAccounts.id),
+    accountId: integer('account_id').references(() => accounts.id),
+    contractId: integer('contract_id').references(() => contracts.id),
+    contractItemId: integer('contract_item_id').references(() => contractItems.id),
+    supplierId: integer('supplier_id').references(() => organizations.id),
+    recurrenceId: integer('recurrence_id').references(() => finRecurrences.id),
+    origin: text('origin').$type<'manual' | 'contrato' | 'recorrencia' | 'importacao'>().notNull().default('manual'),
+    note: text('note'),
+    /** Identificador no Asaas ou em outro sistema, para a integração futura. */
+    externalId: text('external_id'),
+    canceledAt: timestamp('canceled_at', { withTimezone: true }),
+    cancelReason: text('cancel_reason'),
+    canceledById: integer('canceled_by_id').references(() => people.id),
+    createdById: integer('created_by_id').notNull().references(() => people.id),
+    createdAt: created(),
+  },
+  (t) => [
+    index('ledger_due').on(t.dueOn),
+    index('ledger_accrual').on(t.accrualMonth),
+    uniqueIndex('ledger_item_month').on(t.contractItemId, t.accrualMonth).where(sql`${t.origin} = 'contrato'`),
+    uniqueIndex('ledger_recurrence_month').on(t.recurrenceId, t.accrualMonth).where(sql`${t.origin} = 'recorrencia'`),
+  ],
+);
+
+/**
+ * Transferência entre contas da própria Echo: repasse do Asaas para o banco ou
+ * pagamento da fatura do cartão. Muda saldos, nunca o resultado.
+ */
+export const finTransfers = pgTable('fin_transfers', {
+  id: serial('id').primaryKey(),
+  fromId: integer('from_id').notNull().references(() => finAccounts.id),
+  toId: integer('to_id').notNull().references(() => finAccounts.id),
+  amountCents: cents('amount_cents').notNull(),
+  on: date('on').notNull(),
+  note: text('note'),
+  reversedAt: timestamp('reversed_at', { withTimezone: true }),
+  createdById: integer('created_by_id').notNull().references(() => people.id),
+  createdAt: created(),
+});
+
+/** Baixa: o dinheiro que de fato se mexeu. Estorno marca, não apaga. */
 export const settlements = pgTable('settlements', {
   id: serial('id').primaryKey(),
   entryId: integer('entry_id').notNull().references(() => ledgerEntries.id),
   amountCents: cents('amount_cents').notNull(),
   settledOn: date('settled_on').notNull(),
+  finAccountId: integer('fin_account_id').references(() => finAccounts.id),
   reversedAt: timestamp('reversed_at', { withTimezone: true }),
   createdById: integer('created_by_id').notNull().references(() => people.id),
 });

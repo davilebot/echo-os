@@ -516,11 +516,97 @@ async function main() {
   if (mentionRows.length) await db.insert(s.mentions).values(mentionRows);
   void briefing;
 
-  /* Financeiro mínimo */
-  const [catServ] = await db.insert(s.finCategories).values({ name: 'Serviços', kind: 'receita' }).returning();
-  await db.insert(s.finCategories).values(['Equipe e prestadores', 'Comissões', 'Ferramentas e dados', 'Infraestrutura', 'Marketing', 'Impostos e taxas', 'Administrativo'].map((name) => ({ name, kind: 'despesa' as const })));
-  const [mensal] = await db.insert(s.ledgerEntries).values({ kind: 'receita', title: 'Mensalidade Leads · Aurora', categoryId: catServ.id, amountCents: 3_000_00, accrualMonth: day(-1).slice(0, 8) + '01', dueOn: day(3), accountId: accA.id, contractId: ctA.id, contractItemId: itALeads.id, origin: 'contrato', createdById: davi.id }).returning();
-  await db.insert(s.settlements).values({ entryId: mensal.id, amountCents: 1_000_00, settledOn: day(-1), createdById: davi.id });
+  /* Financeiro: cadastros iniciais, recorrências e um ano de histórico fictício */
+  const cat = async (name: string, kind: 'receita' | 'despesa', position: number, extra: Partial<typeof s.finCategories.$inferInsert> = {}) =>
+    (await db.insert(s.finCategories).values({ name, kind, position, ...extra }).returning())[0];
+  const catRec = await cat('Serviços recorrentes', 'receita', 0);
+  await cat('Projetos avulsos', 'receita', 1);
+  const catOutras = await cat('Outras receitas', 'receita', 2);
+  const gPessoas = await cat('Pessoas', 'despesa', 0);
+  const catPro = await cat('Pró labore e salários', 'despesa', 0, { parentId: gPessoas.id, nature: 'fixa' });
+  const catFree = await cat('Freelancers', 'despesa', 1, { parentId: gPessoas.id, nature: 'variavel' });
+  const gFerr = await cat('Ferramentas e dados', 'despesa', 1);
+  const catSoft = await cat('Assinaturas de software', 'despesa', 0, { parentId: gFerr.id, nature: 'fixa' });
+  const catDados = await cat('Dados e enriquecimento', 'despesa', 1, { parentId: gFerr.id, nature: 'variavel' });
+  const gEsc = await cat('Escritório', 'despesa', 2);
+  const catEsc = await cat('Aluguel e coworking', 'despesa', 0, { parentId: gEsc.id, nature: 'fixa' });
+  const gImp = await cat('Impostos e taxas', 'despesa', 3);
+  const catImp = await cat('Impostos sobre faturamento', 'despesa', 0, { parentId: gImp.id, nature: 'variavel', isTax: true });
+  const catTaxa = await cat('Taxas de cobrança', 'despesa', 1, { parentId: gImp.id, nature: 'variavel' });
+  const gAdm = await cat('Administrativo', 'despesa', 4);
+  const catCont = await cat('Contabilidade e jurídico', 'despesa', 0, { parentId: gAdm.id, nature: 'fixa' });
+  await cat('Marketing', 'despesa', 5, { nature: 'variavel' });
+
+  const firstOfYearAgo = (() => {
+    const d = new Date(today.getFullYear(), today.getMonth() - 11, 1);
+    return iso(new Date(Date.UTC(d.getFullYear(), d.getMonth(), 1)));
+  })();
+  const [banco, asaas, cartao] = await db
+    .insert(s.finAccounts)
+    .values([
+      { name: 'Conta corrente', kind: 'banco', openingCents: 9_000_00, openingOn: firstOfYearAgo, position: 0 },
+      { name: 'Asaas', kind: 'asaas', openingCents: 0, openingOn: firstOfYearAgo, position: 1 },
+      { name: 'Cartão da empresa', kind: 'cartao', openingCents: 0, openingOn: firstOfYearAgo, closingDay: 25, dueDay: 5, position: 2 },
+    ])
+    .returning();
+  const [ccLeads, , ccEstrutura] = await db
+    .insert(s.costCenters)
+    .values([
+      { name: 'Leads', kind: 'servico', serviceId: svLeads.id },
+      { name: 'Treinamento', kind: 'servico', serviceId: svTrein.id },
+      { name: 'Estrutura', kind: 'estrutura' },
+    ])
+    .returning();
+  const [supCont, supCrm, supDados, supCowork] = await db
+    .insert(s.organizations)
+    .values([{ tradeName: 'Contábil Exemplo' }, { tradeName: 'CRM Exemplo' }, { tradeName: 'Base de Dados Exemplo' }, { tradeName: 'Coworking Exemplo' }])
+    .returning();
+
+  const recs = await db
+    .insert(s.finRecurrences)
+    .values([
+      { kind: 'despesa', title: 'Pró labore dos sócios', categoryId: catPro.id, costCenterId: ccEstrutura.id, finAccountId: banco.id, amountCents: 2_000_00, dayOfMonth: 5, startOn: firstOfYearAgo, createdById: davi.id },
+      { kind: 'despesa', title: 'Assinatura do CRM', categoryId: catSoft.id, costCenterId: ccLeads.id, finAccountId: cartao.id, supplierId: supCrm.id, amountCents: 290_00, dayOfMonth: 10, startOn: firstOfYearAgo, createdById: davi.id },
+      { kind: 'despesa', title: 'Base de dados de empresas', categoryId: catDados.id, costCenterId: ccLeads.id, finAccountId: cartao.id, supplierId: supDados.id, amountCents: 650_00, dayOfMonth: 15, startOn: firstOfYearAgo, createdById: davi.id },
+      { kind: 'despesa', title: 'Coworking', categoryId: catEsc.id, costCenterId: ccEstrutura.id, finAccountId: banco.id, supplierId: supCowork.id, amountCents: 900_00, dayOfMonth: 5, startOn: firstOfYearAgo, createdById: davi.id },
+      { kind: 'despesa', title: 'Contabilidade', categoryId: catCont.id, costCenterId: ccEstrutura.id, finAccountId: banco.id, supplierId: supCont.id, amountCents: 450_00, dayOfMonth: 10, startOn: firstOfYearAgo, createdById: davi.id },
+    ])
+    .returning();
+
+  /* Histórico: 11 meses fechados, valores fictícios que crescem devagar. */
+  const monthAt = (back: number) => {
+    const d = new Date(Date.UTC(today.getFullYear(), today.getMonth() - back, 1));
+    return iso(d);
+  };
+  const dueIn = (first: string, dayN: number) => `${first.slice(0, 8)}${String(Math.min(dayN, 28)).padStart(2, '0')}`;
+  for (let back = 11; back >= 1; back--) {
+    const first = monthAt(back);
+    const revenue = 3_400_00 + (11 - back) * 120_00 + (back % 3) * 150_00;
+    const entries: Array<typeof s.ledgerEntries.$inferInsert & { pay: number }> = [
+      { kind: 'receita', title: 'Mensalidades de clientes', categoryId: catRec.id, amountCents: revenue, accrualMonth: first, dueOn: dueIn(first, 10), finAccountId: asaas.id, origin: 'importacao', createdById: davi.id, pay: asaas.id },
+      ...recs.map((r) => ({ kind: r.kind, title: r.title, categoryId: r.categoryId, costCenterId: r.costCenterId, amountCents: r.amountCents, accrualMonth: first, dueOn: dueIn(first, r.dayOfMonth), finAccountId: r.finAccountId, supplierId: r.supplierId, recurrenceId: r.id, origin: 'recorrencia' as const, createdById: davi.id, pay: r.finAccountId! })),
+      { kind: 'despesa', title: 'Impostos do mês', categoryId: catImp.id, costCenterId: ccEstrutura.id, amountCents: Math.round(revenue * 0.06), accrualMonth: first, dueOn: dueIn(first, 20), finAccountId: banco.id, origin: 'importacao', createdById: davi.id, pay: banco.id },
+      { kind: 'despesa', title: 'Taxas do Asaas', categoryId: catTaxa.id, amountCents: 89_00, accrualMonth: first, dueOn: dueIn(first, 12), finAccountId: asaas.id, origin: 'importacao', createdById: davi.id, pay: asaas.id },
+    ];
+    if (back % 4 === 0) entries.push({ kind: 'despesa', title: 'Freelancer de pesquisa', categoryId: catFree.id, costCenterId: ccLeads.id, amountCents: 600_00, accrualMonth: first, dueOn: dueIn(first, 22), finAccountId: banco.id, origin: 'importacao', createdById: davi.id, pay: banco.id });
+    if (back === 7) entries.push({ kind: 'receita', title: 'Workshop avulso', categoryId: catOutras.id, amountCents: 2_500_00, accrualMonth: first, dueOn: dueIn(first, 18), finAccountId: asaas.id, origin: 'importacao', createdById: davi.id, pay: asaas.id });
+    for (const { pay, ...e } of entries) {
+      const [row] = await db.insert(s.ledgerEntries).values(e).returning();
+      // Compra no cartão fica paga no cartão; a fatura sai do banco por transferência.
+      await db.insert(s.settlements).values({ entryId: row.id, amountCents: row.amountCents, settledOn: row.dueOn, finAccountId: pay, createdById: davi.id });
+    }
+    // Repasse do Asaas para o banco e pagamento da fatura do cartão: transferências, fora do resultado.
+    const cardTotal = recs.filter((r) => r.finAccountId === cartao.id).reduce((t, r) => t + r.amountCents, 0);
+    const moves: Array<typeof s.finTransfers.$inferInsert> = [
+      { fromId: asaas.id, toId: banco.id, amountCents: revenue - 89_00 + (back === 7 ? 2_500_00 : 0), on: dueIn(first, 25), note: 'Repasse do Asaas', createdById: davi.id },
+      { fromId: banco.id, toId: cartao.id, amountCents: cardTotal, on: dueIn(monthAt(back - 1), 5), note: 'Fatura do cartão', createdById: davi.id },
+    ];
+    await db.insert(s.finTransfers).values(moves.filter((m) => m.on <= day(0)));
+  }
+
+  /* Cobrança do mês passado da Aurora: paga em parte, o resto está em atraso. */
+  const [mensal] = await db.insert(s.ledgerEntries).values({ kind: 'receita', title: 'Leads · Aurora Comercial', categoryId: catRec.id, amountCents: 3_000_00, accrualMonth: monthAt(1), dueOn: day(-8), finAccountId: asaas.id, accountId: accA.id, contractId: ctA.id, contractItemId: itALeads.id, origin: 'contrato', createdById: davi.id }).returning();
+  await db.insert(s.settlements).values({ entryId: mensal.id, amountCents: 1_000_00, settledOn: day(-6), finAccountId: asaas.id, createdById: davi.id });
 
   await db.insert(s.notifications).values([
     { personId: luiz.id, event: 'comentario', entityType: 'tarefa', entityId: kickoff.id, title: 'Davi comentou em Fazer o kickoff com o cliente', actorId: davi.id, createdAt: at(-1, 16) },

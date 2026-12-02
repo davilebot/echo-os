@@ -18,12 +18,13 @@ export type ShellProps = {
   settings: boolean;
 };
 
-export const MAIN: Array<{ href: string; label: string; icon: IconName; count?: 'inbox' | 'myTasks' }> = [
+export const MAIN: Array<{ href: string; label: string; icon: IconName; count?: 'inbox' | 'myTasks'; diretoria?: boolean }> = [
   { href: '/inicio', label: 'Início', icon: 'inicio', count: 'inbox' },
   { href: '/tarefas', label: 'Minhas tarefas', icon: 'tarefa', count: 'myTasks' },
   { href: '/clientes', label: 'Clientes', icon: 'empresa' },
   { href: '/projetos', label: 'Projetos', icon: 'espaco' },
   { href: '/metricas', label: 'Métricas', icon: 'resultados' },
+  { href: '/financeiro', label: 'Financeiro', icon: 'dinheiro', diretoria: true },
   { href: '/conhecimento', label: 'Conhecimento', icon: 'livro' },
 ];
 
@@ -72,7 +73,7 @@ export function Sidebar({ me, inbox, myTasks, settings }: ShellProps) {
 
       <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1">
         <nav aria-label="Principal" className="grid gap-1">
-          {MAIN.map((item) => (
+          {MAIN.filter((item) => !item.diretoria || settings).map((item) => (
             <NavLink key={item.href} {...item} count={item.count ? counts[item.count] : undefined} hot={item.count === 'inbox'} />
           ))}
         </nav>
