@@ -5,7 +5,7 @@ import { canSeeMoney } from '@/lib/access';
 import { HEALTH_LABEL, STATUS_LABEL, listAccounts } from '@/lib/accounts';
 import { money, shortDate } from '@/lib/format';
 import { getMe } from '@/lib/session';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import { NewClientButton } from '@/components/clients/ClientForms';
 import { ClientsNav } from '@/components/clients/ClientsNav';
 import { db } from '@/db';
@@ -23,7 +23,7 @@ export default async function ClientesPage() {
     ? await Promise.all([
         db.select({ id: people.id, name: people.name }).from(people).where(and(eq(people.active, true), eq(people.kind, 'humano'))).orderBy(asc(people.name)),
         db.select({ id: taxonomyValues.id, name: taxonomyValues.label }).from(taxonomyValues).where(and(eq(taxonomyValues.taxonomy, 'segmento'), eq(taxonomyValues.active, true))).orderBy(asc(taxonomyValues.position)),
-        db.select({ id: services.id, name: services.name, billing: services.billingDefault }).from(services).where(eq(services.active, true)).orderBy(asc(services.name)),
+        db.select({ id: services.id, name: services.name, billing: services.billingDefault, routines: sql<number>`(select count(*) from project_templates r where r.service_id = "services"."id")::int` }).from(services).where(eq(services.active, true)).orderBy(asc(services.name)),
       ])
     : [[], [], []];
   return (

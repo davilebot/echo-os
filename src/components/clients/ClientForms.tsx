@@ -88,7 +88,7 @@ function SectionTitle({ children }: { children: ReactNode }) {
   return <h3 className="caps pt-2 sm:col-span-2">{children}</h3>;
 }
 
-type ServiceOption = Option & { billing: Billing };
+type ServiceOption = Option & { billing: Billing; routines: number };
 type Line = { key: number; serviceId: number; amount: string; billing: Billing; ownerId: string };
 const BILLING_OPTIONS: Array<[Billing, string]> = [['mensal', 'Por mês'], ['contratacao', 'Na contratação'], ['volume', 'Por volume'], ['sessao', 'Por sessão']];
 
@@ -107,7 +107,7 @@ function ServiceLines({ services, people, lines, setLines }: { services: Service
         <div key={l.key} className="grid gap-3 rounded-inner bg-sunken p-4 sm:grid-cols-3">
           <div className="flex items-center gap-2 sm:col-span-3">
             <select aria-label="Serviço" value={l.serviceId} onChange={(e) => { const sv = services.find((x) => x.id === Number(e.target.value)); set(l.key, { serviceId: Number(e.target.value), billing: sv?.billing ?? l.billing }); }} className={cx(field, 'bg-surface font-medium')}>
-              {services.filter((sv) => sv.id === l.serviceId || free.includes(sv)).map((sv) => <option key={sv.id} value={sv.id}>{sv.name}</option>)}
+              {services.filter((sv) => sv.id === l.serviceId || free.includes(sv)).map((sv) => <option key={sv.id} value={sv.id}>{sv.name}{sv.routines ? '' : ' (sem rotina)'}</option>)}
             </select>
             <button type="button" aria-label="Tirar serviço" onClick={() => setLines(lines.filter((x) => x.key !== l.key))} className="grid size-10 shrink-0 cursor-pointer place-items-center rounded-ctl text-fg-4 hover:bg-hover hover:text-bad"><Icon name="fechar" className="size-3.5" /></button>
           </div>
