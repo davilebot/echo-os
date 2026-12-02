@@ -1,62 +1,18 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useState, useTransition, type ReactNode } from 'react';
+import { useEffect, useState, useTransition, type ReactNode } from 'react';
 
-import { addStep, deleteRoutine, deleteStep, moveStep, renameRoutine, updateStep } from '@/app/(app)/service-actions';
+import { addStep, deleteRoutine, deleteStep, moveStep, renameRoutine } from '@/app/(app)/service-actions';
 import { cx } from '@/components/cx';
-import { Icon, type IconName } from '@/components/icons';
+import { Icon } from '@/components/icons';
 import { useToast } from '@/components/toast';
-import { Badge, Button } from '@/components/ui';
-import { addDays, shortDate, todayISO } from '@/lib/format';
+import { Badge, SegmentedControl } from '@/components/ui';
+import { shortDate } from '@/lib/format';
+import { RoutineCanvas } from './RoutineCanvas';
+import { days, Inserter, previewDates, StepForm, type EditorStep, type Option, type Result, type Run } from './routine-parts';
 
-export type EditorStep = {
-  id: number;
-  position: number;
-  kind: 'passo' | 'decisao' | 'repetir';
-  title: string;
-  delayDays: number;
-  taskTypeId: number | null;
-  assignee: 'titular' | 'pessoa';
-  assigneeId: number | null;
-  jumpToStepId: number | null;
-  endsOnboarding: boolean;
-  checklist: Array<{ text: string; required: boolean }>;
-};
-type Option = { id: number; name: string };
-type Result = { ok: true } | { ok: false; error: string };
-
-const KIND: Record<EditorStep['kind'], { label: string; icon: IconName }> = {
-  passo: { label: 'Passo', icon: 'tarefa' },
-  decisao: { label: 'Decisão', icon: 'setas' },
-  repetir: { label: 'Repetir', icon: 'relogio' },
-};
-
-const field = 'h-9 w-full rounded-ctl bg-sunken px-3 text-[13px] outline-none ring-1 ring-line ring-inset focus:ring-accent-mark';
-
-function Inserter({ onAdd, label }: { onAdd: (kind: EditorStep['kind']) => void; label: string }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="flex justify-center">
-      {open ? (
-        <div className="flex flex-wrap items-center justify-center gap-1.5 rounded-full bg-surface p-1 shadow-surface">
-          {(['passo', 'decisao', 'repetir'] as const).map((kind) => (
-            <button key={kind} type="button" onClick={() => (setOpen(false), onAdd(kind))} className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium hover:bg-hover">
-              <Icon name={KIND[kind].icon} className="size-3.5" /> {KIND[kind].label}
-            </button>
-          ))}
-          <button type="button" aria-label="Cancelar" onClick={() => setOpen(false)} className="grid size-8 cursor-pointer place-items-center rounded-full text-fg-3 hover:bg-hover">
-            <Icon name="fechar" className="size-3.5" />
-          </button>
-        </div>
-      ) : (
-        <button type="button" aria-label={label} title={label} onClick={() => setOpen(true)} className="grid size-7 cursor-pointer place-items-center rounded-full bg-surface text-fg-3 shadow-surface hover:text-fg">
-          <Icon name="mais" className="size-3.5" />
-        </button>
-      )}
-    </div>
-  );
-}
+export type { EditorStep } from './routine-parts';
 
 function Connector({ children }: { children?: ReactNode }) {
   return (
@@ -67,18 +23,31 @@ function Connector({ children }: { children?: ReactNode }) {
   );
 }
 
+type Mode = 'canvas' | 'lista';
+
 /**
- * Editor de rotina em fluxo vertical: passos em ordem, decisões de sim ou não
- * com desvio, e "repetir" para fechar o ciclo. Salva sozinho a cada mudança.
- * Ao lado, a prévia das datas se o serviço entrasse no contrato hoje.
+ * Editor de rotina: o canvas é a vista principal (passos em linha, decisões e
+ * ciclos como setas); a lista fica de alternativa para telas estreitas. Os dois
+ * salvam sozinhos a cada mudança.
  */
 export function RoutineEditor({ routine, steps, types, people }: { routine: { id: number; name: string; audience: 'responsavel' | 'gestor' }; steps: EditorStep[]; types: Option[]; people: Option[] }) {
   const router = useRouter();
   const toast = useToast();
   const [pending, start] = useTransition();
-  const [openId, setOpenId] = useState<number | null>(null);
+  const [mode, setMode] = useState<Mode>('canvas');
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem('echo-rotina-vista');
+      if (saved === 'lista' || saved === 'canvas') setMode(saved);
+      else if (window.innerWidth < 768) setMode('lista');
+    } catch {}
+  }, []);
+  const choose = (m: Mode) => {
+    setMode(m);
+    try { localStorage.setItem('echo-rotina-vista', m); } catch {}
+  };
 
-  const run = (action: () => Promise<Result>) =>
+  const run: Run = (action) =>
     start(async () => {
       const result = await action();
       if (!result.ok) toast(result.error);
@@ -86,39 +55,43 @@ export function RoutineEditor({ routine, steps, types, people }: { routine: { id
     });
 
   const who = routine.audience === 'gestor' ? 'gestor do responsável' : 'responsável pelo serviço';
+
+  return (
+    <div className={cx('grid grid-cols-[minmax(0,1fr)] gap-6', pending && 'opacity-80')}>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+        <input
+          key={routine.name}
+          defaultValue={routine.name}
+          aria-label="Nome da rotina"
+          onBlur={(e) => e.target.value !== routine.name && run(() => renameRoutine(routine.id, e.target.value))}
+          className="min-w-0 flex-1 basis-60 rounded-ctl bg-transparent font-display text-[21px] font-semibold tracking-[-0.02em] outline-none focus:bg-sunken"
+        />
+        <Badge tone={routine.audience === 'gestor' ? 'lilac' : 'blue'}>Tarefas vão para o {who}</Badge>
+        {routine.audience === 'gestor' ? (
+          <button type="button" onClick={() => run(() => deleteRoutine(routine.id))} className="cursor-pointer text-[12.5px] text-fg-3 hover:text-bad">Remover rotina</button>
+        ) : null}
+        <SegmentedControl label="Vista da rotina" value={mode} onChange={choose} options={[{ value: 'canvas', label: 'Canvas' }, { value: 'lista', label: 'Lista' }]} />
+      </div>
+      {mode === 'canvas' ? (
+        <RoutineCanvas routineId={routine.id} steps={steps} types={types} people={people} who={who} run={run} />
+      ) : (
+        <RoutineList routine={routine} steps={steps} types={types} people={people} who={who} run={run} />
+      )}
+    </div>
+  );
+}
+
+function RoutineList({ routine, steps, types, people, who, run }: { routine: { id: number }; steps: EditorStep[]; types: Option[]; people: Option[]; who: string; run: Run }) {
+  const [openId, setOpenId] = useState<number | null>(null);
   const stepName = (id: number | null) => {
     const i = steps.findIndex((st) => st.id === id);
     return i < 0 ? null : `passo ${i + 1}`;
   };
-
-  // Prévia: começa hoje, responde "sim" em toda decisão, para no "repetir".
-  const preview: Array<{ n: number; title: string; date: string; kind: EditorStep['kind'] }> = [];
-  let date = todayISO();
-  for (const [i, st] of steps.entries()) {
-    if (st.kind === 'repetir') {
-      preview.push({ n: i + 1, title: `Próximo ciclo volta ao ${stepName(st.jumpToStepId) ?? 'início'}`, date: addDays(date, st.delayDays), kind: st.kind });
-      break;
-    }
-    date = addDays(date, st.delayDays);
-    preview.push({ n: i + 1, title: st.title, date, kind: st.kind });
-  }
+  const preview = previewDates(steps);
 
   return (
-    <div className={cx('grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_280px]', pending && 'opacity-80')}>
+    <div className={cx('grid grid-cols-[minmax(0,1fr)] gap-8 lg:grid-cols-[minmax(0,1fr)_300px]')}>
       <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start">
-        <div className="mb-1 flex flex-wrap items-center gap-2">
-          <input
-            defaultValue={routine.name}
-            aria-label="Nome da rotina"
-            onBlur={(e) => e.target.value !== routine.name && run(() => renameRoutine(routine.id, e.target.value))}
-            className="min-w-0 flex-1 rounded-ctl bg-transparent font-display text-[18px] font-semibold tracking-[-0.02em] outline-none focus:bg-sunken"
-          />
-          <Badge tone={routine.audience === 'gestor' ? 'lilac' : 'blue'}>Tarefas vão para o {who}</Badge>
-          {routine.audience === 'gestor' ? (
-            <button type="button" onClick={() => run(() => deleteRoutine(routine.id))} className="cursor-pointer text-[12.5px] text-fg-3 hover:text-bad">Remover rotina</button>
-          ) : null}
-        </div>
-
         <div className="mx-auto mt-3 flex items-center gap-2 rounded-full bg-accent-soft px-4 py-2 text-[12.5px] font-medium text-accent">
           <Icon name="contrato" className="size-4" /> Começa quando o serviço entra no contrato
         </div>
@@ -135,7 +108,7 @@ export function RoutineEditor({ routine, steps, types, people }: { routine: { id
           const prev = i === 0 ? 'da assinatura' : 'do passo anterior';
           return (
             <div key={st.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)]">
-              <Connector>{st.kind === 'repetir' ? null : st.delayDays === 0 ? `no mesmo dia ${prev}` : `${st.delayDays} ${st.delayDays === 1 ? 'dia' : 'dias'} depois ${prev}`}</Connector>
+              <Connector>{st.kind === 'repetir' ? null : st.delayDays === 0 ? `no mesmo dia ${prev}` : `${days(st.delayDays)} depois ${prev}`}</Connector>
               <section className={cx('rounded-card bg-surface shadow-surface', open && 'ring-2 ring-accent-mark', st.kind === 'decisao' && 'border-l-4 border-lilac', st.kind === 'repetir' && 'border-l-4 border-blue-mark')}>
                 <div className="flex items-center gap-3 px-4 py-3">
                   <span className={cx('grid size-7 shrink-0 place-items-center text-[12px] font-semibold', st.kind === 'decisao' ? 'rotate-45 rounded-[6px] bg-lilac-soft text-lilac' : 'rounded-full bg-fill text-fg-2')}>
@@ -165,60 +138,8 @@ export function RoutineEditor({ routine, steps, types, people }: { routine: { id
                 </div>
 
                 {open ? (
-                  <div className="grid gap-3 border-t border-line-soft px-4 py-4 text-[13px]">
-                    {st.kind !== 'repetir' ? (
-                      <label className="grid gap-1">
-                        <span className="text-[12px] text-fg-3">{st.kind === 'decisao' ? 'Pergunta' : 'O que fazer'}</span>
-                        <input defaultValue={st.title} onBlur={(e) => e.target.value !== st.title && run(() => updateStep(st.id, { title: e.target.value }))} className={field} />
-                      </label>
-                    ) : null}
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <label className="grid gap-1">
-                        <span className="text-[12px] text-fg-3">{st.kind === 'repetir' ? 'Espera antes do próximo ciclo (dias)' : `Prazo, em dias depois ${prev}`}</span>
-                        <input type="number" min={0} max={365} defaultValue={st.delayDays} onBlur={(e) => Number(e.target.value) !== st.delayDays && run(() => updateStep(st.id, { delayDays: Number(e.target.value) }))} className={field} />
-                      </label>
-                      {st.kind === 'passo' ? (
-                        <label className="grid gap-1">
-                          <span className="text-[12px] text-fg-3">Tipo</span>
-                          <select value={st.taskTypeId ?? ''} onChange={(e) => run(() => updateStep(st.id, { taskTypeId: Number(e.target.value) }))} className={field}>
-                            {types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-                          </select>
-                        </label>
-                      ) : null}
-                      {st.kind !== 'passo' ? (
-                        <label className="grid gap-1">
-                          <span className="text-[12px] text-fg-3">{st.kind === 'decisao' ? 'Se a resposta for não' : 'Volta para'}</span>
-                          <select value={st.jumpToStepId ?? ''} onChange={(e) => run(() => updateStep(st.id, { jumpToStepId: e.target.value ? Number(e.target.value) : null }))} className={field}>
-                            {st.kind === 'decisao' ? <option value="">Encerra a rotina</option> : null}
-                            {steps.filter((o) => o.id !== st.id && o.kind !== 'repetir').map((o) => (
-                              <option key={o.id} value={o.id}>{`${st.kind === 'decisao' ? 'Vai para o ' : ''}passo ${steps.indexOf(o) + 1}: ${o.title}`}</option>
-                            ))}
-                          </select>
-                        </label>
-                      ) : null}
-                    </div>
-                    {st.kind !== 'repetir' ? (
-                      <div className="grid gap-3 sm:grid-cols-2">
-                        <label className="grid gap-1">
-                          <span className="text-[12px] text-fg-3">Quem faz</span>
-                          <select
-                            value={st.assignee === 'pessoa' ? String(st.assigneeId) : 'titular'}
-                            onChange={(e) => run(() => updateStep(st.id, e.target.value === 'titular' ? { assignee: 'titular', assigneeId: null } : { assignee: 'pessoa', assigneeId: Number(e.target.value) }))}
-                            className={field}
-                          >
-                            <option value="titular">O {who}</option>
-                            {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                          </select>
-                        </label>
-                        {st.kind === 'passo' ? (
-                          <label className="flex items-center gap-2 self-end pb-2">
-                            <input type="checkbox" checked={st.endsOnboarding} onChange={(e) => run(() => updateStep(st.id, { endsOnboarding: e.target.checked }))} className="size-4 accent-[var(--pri)]" />
-                            Concluir este passo encerra o onboarding
-                          </label>
-                        ) : null}
-                      </div>
-                    ) : null}
-                    {st.kind === 'passo' ? <ChecklistEditor items={st.checklist} onChange={(checklist) => run(() => updateStep(st.id, { checklist }))} /> : null}
+                  <div className="border-t border-line-soft px-5 py-5">
+                    <StepForm st={st} index={i} steps={steps} types={types} people={people} who={who} run={run} />
                   </div>
                 ) : null}
               </section>
@@ -247,7 +168,7 @@ export function RoutineEditor({ routine, steps, types, people }: { routine: { id
         <ol className="grid gap-1 rounded-card bg-surface p-3 shadow-surface text-[12.5px]">
           {preview.length ? (
             preview.map((p) => (
-              <li key={p.n} className="flex gap-2">
+              <li key={p.id} className="flex gap-2">
                 <span className="w-[4.75rem] shrink-0 whitespace-nowrap text-fg-3 tabular-nums">{shortDate(p.date)}</span>
                 <span className={cx('min-w-0', p.kind === 'decisao' && 'text-lilac', p.kind === 'repetir' && 'text-fg-3')}>{p.title}</span>
               </li>
@@ -258,39 +179,6 @@ export function RoutineEditor({ routine, steps, types, people }: { routine: { id
         </ol>
         <p className="px-1 text-[11.5px] leading-relaxed text-fg-4">A prévia supõe resposta sim em cada decisão. Na prática, o prazo de cada passo conta da conclusão real do anterior.</p>
       </aside>
-    </div>
-  );
-}
-
-function ChecklistEditor({ items, onChange }: { items: EditorStep['checklist']; onChange: (items: EditorStep['checklist']) => void }) {
-  const [text, setText] = useState('');
-  return (
-    <div className="grid gap-1.5">
-      <span className="text-[12px] text-fg-3">Checklist da tarefa</span>
-      {items.map((item, i) => (
-        <div key={`${item.text}${i}`} className="flex items-center gap-2 rounded-ctl bg-sunken px-3 py-1.5">
-          <span className="min-w-0 flex-1 truncate">{item.text}</span>
-          <label className="flex items-center gap-1 text-[12px] text-fg-3">
-            <input type="checkbox" checked={item.required} onChange={(e) => onChange(items.map((x, j) => (j === i ? { ...x, required: e.target.checked } : x)))} className="size-3.5 accent-[var(--pri)]" />
-            obrigatório
-          </label>
-          <button type="button" aria-label="Tirar item" onClick={() => onChange(items.filter((_, j) => j !== i))} className="cursor-pointer text-fg-4 hover:text-bad">
-            <Icon name="fechar" className="size-3.5" />
-          </button>
-        </div>
-      ))}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!text.trim()) return;
-          onChange([...items, { text: text.trim(), required: false }]);
-          setText('');
-        }}
-        className="flex gap-2"
-      >
-        <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Adicionar item e Enter" className={field} />
-        <Button type="submit" variant="secondary" size="sm">Adicionar</Button>
-      </form>
     </div>
   );
 }

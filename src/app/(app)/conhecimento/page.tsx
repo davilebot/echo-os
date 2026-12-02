@@ -44,7 +44,7 @@ export default async function ConhecimentoPage() {
   return (
     <>
       <PageHeader title="Conhecimento" actions={<form action={async () => { 'use server'; await createPage(); }}><Button type="submit" capsule>Nova página</Button></form>} />
-      <div className="mx-auto grid w-full max-w-[1104px] gap-6 px-4 pt-2 pb-32 md:px-10">
+      <div className="mx-auto grid w-full max-w-[1180px] gap-8 px-5 pt-4 pb-36 md:px-12">
         {groups.map((g) => (
           <section key={g.key} className="grid gap-2">
             <h2 className="caps px-1">{g.title}</h2>

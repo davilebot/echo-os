@@ -26,7 +26,7 @@ export default async function TarefasPage({ searchParams }: { searchParams: Prom
           </nav>
         }
       />
-      <div className="mx-auto w-full max-w-[1180px] px-4 pt-2 pb-32 md:px-10">
+      <div className="mx-auto w-full max-w-[1180px] px-5 pt-4 pb-36 md:px-12">
         <Suspense>
           <TaskViews rows={rows} options={options} defaultView="lista" storageKey={team ? 'equipe' : 'minhas'} />
         </Suspense>

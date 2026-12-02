@@ -141,23 +141,26 @@ export function PageHeader({ eyebrow, title, actions }: { eyebrow?: ReactNode; t
   return (
     <header
       className={cx(
-        'sticky top-0 z-30 flex flex-wrap items-end gap-x-6 gap-y-3 px-4 pt-4 pb-3 md:px-10 md:pt-5 md:pb-4',
+        'sticky top-0 z-30 px-5 pt-6 pb-4 md:px-12 md:pt-10 md:pb-6',
         'bg-canvas md:bg-canvas/80 md:backdrop-blur-xl md:backdrop-saturate-150',
         "after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-3.5 after:bg-linear-to-b after:from-canvas/70 after:to-transparent after:content-['']",
       )}
     >
-      <div className="min-w-0 flex-1">
-        {eyebrow ? <div className="caps">{eyebrow}</div> : null}
-        <h1 className="mt-1 font-display text-[28px] leading-tight font-bold tracking-[-0.035em] text-balance">{title}</h1>
+      {/* Mesma largura do conteúdo: o título alinha com o que vem embaixo. */}
+      <div className="mx-auto flex w-full max-w-[1180px] flex-wrap items-end gap-x-8 gap-y-4">
+        <div className="min-w-0 flex-1">
+          {eyebrow ? <div className="caps">{eyebrow}</div> : null}
+          <h1 className="mt-1.5 font-display text-[28px] leading-tight font-bold tracking-[-0.035em] text-balance md:text-[34px]">{title}</h1>
+        </div>
+        {/* No celular as ações descem para a linha de baixo em vez de esmagar o título. */}
+        {actions ? <div className="flex min-w-0 flex-wrap items-center gap-3">{actions}</div> : null}
       </div>
-      {/* No celular as ações descem para a linha de baixo em vez de esmagar o título. */}
-      {actions ? <div className="flex min-w-0 flex-wrap items-center gap-2.5">{actions}</div> : null}
     </header>
   );
 }
 
 export function PageBody({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cx('mx-auto grid w-full max-w-[1104px] gap-4 px-4 pt-2 pb-32 md:px-10', className)}>{children}</div>;
+  return <div className={cx('mx-auto grid w-full max-w-[1180px] gap-6 px-5 pt-4 pb-36 md:px-12', className)}>{children}</div>;
 }
 
 /* =============================================================================
@@ -183,13 +186,13 @@ export function Card({
   return (
     <section className={cx('overflow-hidden rounded-card bg-surface shadow-surface', className)}>
       {title ? (
-        <header className="flex items-center justify-between gap-4 border-b border-line-soft px-6 py-4">
-          <h2 className="text-[14px] font-semibold tracking-[-0.01em]">{title}</h2>
+        <header className="flex items-center justify-between gap-4 border-b border-line-soft px-6 py-5 md:px-7">
+          <h2 className="text-[15px] font-semibold tracking-[-0.01em]">{title}</h2>
           {actions ? <div className="flex items-center gap-2">{actions}</div> : null}
         </header>
       ) : null}
-      <div className={cx(padded && 'p-6')}>{children}</div>
-      {footer ? <footer className="border-t border-line-soft bg-sunken/60 px-6 py-3 text-[12.5px] text-fg-3">{footer}</footer> : null}
+      <div className={cx(padded && 'p-6 md:p-7')}>{children}</div>
+      {footer ? <footer className="border-t border-line-soft bg-sunken/60 px-6 py-4 md:px-7 text-[12.5px] text-fg-3">{footer}</footer> : null}
     </section>
   );
 }
@@ -200,7 +203,7 @@ export function Card({
  */
 export function EmptyState({ icon, title, description, action }: { icon?: IconName; title: string; description?: string; action?: ReactNode }) {
   return (
-    <div className="flex flex-col items-center rounded-card bg-surface px-8 py-16 text-center shadow-surface">
+    <div className="flex flex-col items-center rounded-card bg-surface px-8 py-20 text-center shadow-surface">
       {icon ? (
         <div className="mb-5 grid size-11 place-items-center rounded-full bg-surface text-fg-2 shadow-[0_0_0_1px_var(--line),0_1px_2px_rgb(20_23_27/0.06),0_3px_8px_-3px_rgb(20_23_27/0.1)]">
           <Icon name={icon} />
@@ -223,7 +226,7 @@ export function Skeleton({ className }: { className?: string }) {
 
 export function Field({ label, hint, error, htmlFor, children }: { label: string; hint?: string; error?: string; htmlFor?: string; children: ReactNode }) {
   return (
-    <div className="grid gap-1.5">
+    <div className="grid gap-2">
       <label htmlFor={htmlFor} className="text-[12.5px] font-medium text-fg-2">
         {label}
       </label>
@@ -241,11 +244,11 @@ export function Field({ label, hint, error, htmlFor, children }: { label: string
 
 /* O campo é "afundado" (mais escuro que o entorno): recebe conteúdo. */
 const CONTROL =
-  'w-full rounded-ctl bg-sunken px-3 text-[13.5px] text-fg ring-1 ring-line ring-inset placeholder:text-fg-4 ' +
+  'w-full rounded-ctl bg-sunken px-3.5 text-[14px] text-fg ring-1 ring-line ring-inset placeholder:text-fg-4 ' +
   'transition-shadow focus:ring-brand-600 focus:shadow-[0_0_0_3px_rgb(20_216_192/0.18)] disabled:opacity-50';
 
 export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
-  return <input {...props} className={cx(CONTROL, 'h-9.5', className)} />;
+  return <input {...props} className={cx(CONTROL, 'h-10', className)} />;
 }
 
 export function Textarea({ className, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
@@ -254,7 +257,7 @@ export function Textarea({ className, ...props }: TextareaHTMLAttributes<HTMLTex
 
 export function Select({ className, children, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
   return (
-    <select {...props} className={cx(CONTROL, 'h-9.5 cursor-pointer appearance-none pr-8', className)}
+    <select {...props} className={cx(CONTROL, 'h-10 cursor-pointer appearance-none pr-8', className)}
       style={{ backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b7480' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 9l4-4 4 4M8 15l4 4 4-4'/%3E%3C/svg%3E")`, backgroundRepeat: 'no-repeat', backgroundPosition: 'right 10px center', backgroundSize: '12px' }}>
       {children}
     </select>
@@ -279,7 +282,7 @@ const BADGES: Record<BadgeTone, string> = {
 
 export function Badge({ tone = 'gray', dot, pulse, children, className }: { tone?: BadgeTone; dot?: boolean; pulse?: boolean; children: ReactNode; className?: string }) {
   return (
-    <span className={cx('inline-flex h-5 items-center gap-1.5 rounded-full px-2.5 text-[11px] font-medium whitespace-nowrap', BADGES[tone], className)}>
+    <span className={cx('inline-flex h-6 items-center gap-1.5 rounded-full px-3 text-[11.5px] font-medium whitespace-nowrap', BADGES[tone], className)}>
       {dot ? <span aria-hidden className={cx('size-1.5 rounded-full bg-current', pulse && 'animate-[breathe_2s_ease-in-out_infinite]')} /> : null}
       {children}
     </span>
@@ -360,13 +363,13 @@ export function Trail({ steps, label }: { steps: TrailStep[]; label: string }) {
 export function StageCard({ index, title, count, current, extra, children }: { index: number; title: string; count: number; current?: boolean; extra?: ReactNode; children: ReactNode }) {
   return (
     <section aria-label={title} className="overflow-hidden rounded-card bg-surface shadow-surface">
-      <div className="flex items-center gap-2.5 border-b border-line-soft bg-sunken px-4 py-2.5">
+      <div className="flex items-center gap-3 border-b border-line-soft bg-sunken px-5 py-3.5">
         <span className={cx('grid size-5 place-items-center rounded-full text-[11px] font-semibold', current ? 'bg-pri text-pri-fg' : 'bg-fill text-fg-2')}>{index}</span>
-        <b className="text-[13.5px] font-semibold">{title}</b>
+        <b className="text-[14px] font-semibold">{title}</b>
         <span className="text-[12px] font-semibold text-fg-3 tabular-nums">{count}</span>
         {extra}
       </div>
-      <div className="p-1.5">{children}</div>
+      <div className="p-2">{children}</div>
     </section>
   );
 }

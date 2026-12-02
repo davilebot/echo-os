@@ -33,7 +33,7 @@ export default async function PaginaPage({ params }: { params: Promise<{ id: str
   const [client] = page.entityType === 'conta' && page.entityId ? await db.select({ id: accounts.id, name: organizations.tradeName }).from(accounts).innerJoin(organizations, eq(organizations.id, accounts.organizationId)).where(eq(accounts.id, page.entityId)) : [];
 
   return (
-    <div className="mx-auto grid w-full max-w-[760px] gap-6 px-4 pt-8 pb-32 md:px-10">
+    <div className="mx-auto grid w-full max-w-[760px] gap-8 px-5 pt-10 pb-36 md:px-12">
       <nav className="flex items-center gap-1.5 text-[12.5px] text-fg-3">
         {client ? <Link href={`/clientes/${client.id}`} className="hover:text-fg">{client.name}</Link> : <Link href="/conhecimento" className="hover:text-fg">Conhecimento</Link>}
         {row.env ? <span>/ {row.env.kind === 'pessoal' ? 'Pessoal' : row.env.name}</span> : null}

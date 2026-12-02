@@ -23,7 +23,7 @@ export default async function EspacoPage({ params }: { params: Promise<{ id: str
   return (
     <>
       <PageHeader eyebrow="Espaço" title={space.name} />
-      <div className="mx-auto grid w-full max-w-[1180px] grid-cols-[minmax(0,1fr)] gap-5 px-4 pt-2 pb-32 md:px-10">
+      <div className="mx-auto grid w-full max-w-[1180px] grid-cols-[minmax(0,1fr)] gap-8 px-5 pt-4 pb-36 md:px-12">
         <div className="flex flex-wrap gap-2">
           {list.map((p) => (
             <Link key={p.id} href={`/projetos/${p.id}`} className="flex h-9 items-center gap-2 rounded-full bg-surface px-3.5 text-[13px] font-medium shadow-surface hover:bg-hover">

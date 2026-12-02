@@ -2,7 +2,6 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useState } from 'react';
 
 import { logout } from '@/app/actions';
 import { cx } from '@/components/cx';
@@ -16,20 +15,18 @@ export type ShellProps = {
   me: { name: string; roleName: string };
   inbox: number;
   myTasks: number;
-  favorites: Array<{ href: string; label: string; icon: IconName }>;
-  spaces: Array<{ id: number; name: string; projects: Array<{ id: number; name: string }> }>;
   settings: boolean;
 };
 
 export const MAIN: Array<{ href: string; label: string; icon: IconName; count?: 'inbox' | 'myTasks' }> = [
-  { href: '/inicio', label: 'Início', icon: 'inicio' },
-  { href: '/caixa', label: 'Caixa de entrada', icon: 'caixa', count: 'inbox' },
+  { href: '/inicio', label: 'Início', icon: 'inicio', count: 'inbox' },
   { href: '/tarefas', label: 'Minhas tarefas', icon: 'tarefa', count: 'myTasks' },
   { href: '/clientes', label: 'Clientes', icon: 'empresa' },
+  { href: '/projetos', label: 'Projetos', icon: 'espaco' },
   { href: '/conhecimento', label: 'Conhecimento', icon: 'livro' },
 ];
 
-function NavLink({ href, label, icon, count, hot, depth = 0 }: { href: string; label: string; icon?: IconName; count?: number; hot?: boolean; depth?: number }) {
+function NavLink({ href, label, icon, count, hot }: { href: string; label: string; icon?: IconName; count?: number; hot?: boolean }) {
   const pathname = usePathname();
   const active = pathname === href || (href !== '/inicio' && pathname.startsWith(`${href}/`));
   return (
@@ -37,8 +34,7 @@ function NavLink({ href, label, icon, count, hot, depth = 0 }: { href: string; l
       href={href}
       aria-current={active ? 'page' : undefined}
       className={cx(
-        'flex h-[32px] min-w-0 items-center gap-2.5 rounded-ctl px-2.5 font-medium transition-colors',
-        depth ? 'pl-[34px] text-[12.5px] font-normal' : '',
+        'flex h-10 min-w-0 items-center gap-3 rounded-ctl px-3 text-[14px] font-medium transition-colors',
         active ? 'bg-fill text-fg [&_svg]:text-accent' : 'text-fg-2 hover:bg-fill-soft',
       )}
     >
@@ -51,34 +47,21 @@ function NavLink({ href, label, icon, count, hot, depth = 0 }: { href: string; l
   );
 }
 
-function Section({ title, children, defaultOpen = true }: { title: string; children: React.ReactNode; defaultOpen?: boolean }) {
-  const [open, setOpen] = useState(defaultOpen);
-  return (
-    <div className="mt-3">
-      <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="caps flex w-full cursor-pointer items-center gap-1 px-2.5 pb-1 text-left hover:text-fg-2">
-        {title}
-        <Icon name="chevron" className={cx('size-3 transition-transform', open && 'rotate-90')} />
-      </button>
-      {open ? <div className="grid gap-0.5">{children}</div> : null}
-    </div>
-  );
-}
-
 /**
- * Barra lateral em vidro (Engagement): marca, busca ⌘K, o pessoal (Início,
- * Caixa, Minhas tarefas), Clientes e Conhecimento, depois Favoritos e Espaços
- * como no ClickUp. Ajustes e a pessoa embaixo.
+ * Barra lateral em vidro: marca, busca ⌘K e cinco destinos só. Os avisos
+ * (menções, tarefas recebidas) moram no Início; os projetos, numa tela própria.
+ * Ajustes e a pessoa embaixo.
  */
-export function Sidebar({ me, inbox, myTasks, favorites, spaces, settings }: ShellProps) {
+export function Sidebar({ me, inbox, myTasks, settings }: ShellProps) {
   const counts = { inbox, myTasks };
   return (
-    <aside aria-label="Navegação" className="glass fixed inset-y-2 left-2 z-40 hidden w-[248px] flex-col rounded-card p-2 md:flex">
-      <Link href="/inicio" className="flex items-center gap-1.5 px-2.5 pt-2.5 pb-3.5">
+    <aside aria-label="Navegação" className="glass fixed inset-y-3 left-3 z-40 hidden w-[244px] flex-col rounded-card p-3 md:flex">
+      <Link href="/inicio" className="flex items-center gap-1.5 px-3 pt-3 pb-6">
         <Logo />
         <span className="font-display text-[19px] leading-none font-bold tracking-[-0.03em] text-fg-3">OS</span>
       </Link>
 
-      <button type="button" onClick={openCommandPalette} className="mb-2.5 flex h-[34px] cursor-pointer items-center gap-2 rounded-ctl bg-sunken px-2.5 text-[12.5px] text-fg-4 hover:text-fg-3">
+      <button type="button" onClick={openCommandPalette} className="mb-5 flex h-10 cursor-pointer items-center gap-2.5 rounded-ctl bg-sunken px-3 text-[13px] text-fg-4 hover:text-fg-3">
         <Icon name="busca" className="size-4" />
         Buscar ou criar…
         <span className="ml-auto">
@@ -87,30 +70,11 @@ export function Sidebar({ me, inbox, myTasks, favorites, spaces, settings }: She
       </button>
 
       <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1">
-        <nav aria-label="Principal" className="grid gap-0.5">
+        <nav aria-label="Principal" className="grid gap-1">
           {MAIN.map((item) => (
             <NavLink key={item.href} {...item} count={item.count ? counts[item.count] : undefined} hot={item.count === 'inbox'} />
           ))}
         </nav>
-
-        {favorites.length ? (
-          <Section title="Favoritos">
-            {favorites.map((fav) => (
-              <NavLink key={fav.href} href={fav.href} label={fav.label} icon={fav.icon} />
-            ))}
-          </Section>
-        ) : null}
-
-        <Section title="Espaços">
-          {spaces.map((space) => (
-            <div key={space.id} className="grid gap-0.5">
-              <NavLink href={`/espacos/${space.id}`} label={space.name} icon="espaco" />
-              {space.projects.slice(0, 6).map((project) => (
-                <NavLink key={project.id} href={`/projetos/${project.id}`} label={project.name.split(' · ').at(-1) ?? project.name} depth={1} />
-              ))}
-            </div>
-          ))}
-        </Section>
       </div>
 
       {settings ? (

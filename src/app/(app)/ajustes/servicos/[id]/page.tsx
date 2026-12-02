@@ -36,7 +36,7 @@ export default async function ServicoPage({ params, searchParams }: { params: Pr
   return (
     <>
       <PageHeader eyebrow={<Link href="/ajustes" className="hover:text-fg">Ajustes · Serviços</Link>} title={service.name} />
-      <div className="mx-auto grid w-full max-w-[1104px] grid-cols-[minmax(0,1fr)] gap-5 px-4 pt-2 pb-32 md:px-10">
+      <div className="mx-auto grid w-full max-w-[1180px] grid-cols-[minmax(0,1fr)] gap-8 px-5 pt-4 pb-36 md:px-12">
         <ServiceSettings service={{ id: service.id, name: service.name, shortName: service.shortName, spaceId: service.spaceId, billingDefault: service.billingDefault, active: service.active }} spaces={sp.map((s) => ({ id: s.id, name: s.name }))} />
         <nav aria-label="Rotinas" className="flex flex-wrap items-center gap-1">
           {tab('responsavel', 'Rotina do responsável')}

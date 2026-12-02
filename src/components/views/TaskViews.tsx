@@ -211,19 +211,19 @@ function List({ rows, showAccount, onOpen }: ViewProps) {
             <b className={cx('text-[13.5px] font-semibold', group.tone === 'red' && 'text-bad')}>{group.title}</b>
             <span className="text-[12px] font-semibold text-fg-3 tabular-nums">{group.rows.length}</span>
           </div>
-          <ul className="p-1.5">
+          <ul className="p-2">
             {group.rows.map((task) => (
               <li key={task.id}>
-                <button type="button" onClick={() => onOpen(task.id)} className="group grid w-full cursor-pointer grid-cols-[auto_1fr_auto] items-center gap-3 rounded-inner px-2.5 py-2 text-left hover:bg-hover md:grid-cols-[auto_1fr_auto_auto_auto]">
+                <button type="button" onClick={() => onOpen(task.id)} className="group grid w-full cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-4 rounded-inner px-3.5 py-3 text-left hover:bg-hover md:grid-cols-[auto_minmax(0,1fr)_130px_150px_auto]">
                   <span className={cx('size-2 rounded-full', CATEGORY_DOT[task.category])} title={task.status} />
-                  <span className="grid min-w-0">
-                    <span className={cx('truncate text-[13.5px] font-medium', task.done && 'text-fg-3 line-through decoration-fg-4')}>{task.title}</span>
+                  <span className="grid min-w-0 gap-0.5">
+                    <span className={cx('truncate text-[14px] font-medium', task.done && 'text-fg-3 line-through decoration-fg-4')}>{task.title}</span>
                     <TaskMeta task={task} showAccount={showAccount} />
                   </span>
-                  <span className="hidden text-[12px] text-fg-3 md:block">{task.status}</span>
-                  <span className="hidden md:block">{task.blocked ? <Badge tone="lilac">Bloqueada</Badge> : null}</span>
-                  <span className="flex items-center gap-2.5">
-                    <DueBadge task={task} />
+                  <span className="hidden truncate text-[12.5px] text-fg-3 md:block">{task.status}</span>
+                  <span className="hidden md:block">{task.blocked ? <Badge tone="lilac">Bloqueada</Badge> : <DueBadge task={task} />}</span>
+                  <span className="flex items-center gap-3">
+                    <span className="md:hidden">{task.blocked ? <Badge tone="lilac">Bloqueada</Badge> : <DueBadge task={task} />}</span>
                     <Avatar name={task.assignee} />
                   </span>
                 </button>

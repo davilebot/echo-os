@@ -17,7 +17,7 @@ export default async function ClientesPage() {
   return (
     <>
       <PageHeader title="Clientes" actions={<span className="text-[13px] text-fg-3">{accounts.length} na carteira{money$ ? ` · ${money(accounts.reduce((s, a) => s + a.mrrCents, 0))} por mês` : ''}</span>} />
-      <div className="mx-auto w-full max-w-[1180px] px-4 pt-2 pb-32 md:px-10">
+      <div className="mx-auto w-full max-w-[1180px] px-5 pt-4 pb-36 md:px-12">
         {!accounts.length ? (
           <EmptyState icon="empresa" title="Nenhum cliente visível" description="Você vê os clientes que são seus ou que foram compartilhados com você." />
         ) : (

@@ -86,7 +86,7 @@ export default async function ClientePage({ params, searchParams }: { params: Pr
         }
       />
 
-      <div className="mx-auto grid w-full max-w-[1180px] grid-cols-[minmax(0,1fr)] gap-5 px-4 pt-2 pb-32 md:px-10">
+      <div className="mx-auto grid w-full max-w-[1180px] grid-cols-[minmax(0,1fr)] gap-8 px-5 pt-4 pb-36 md:px-12">
         {/* Propriedades: como no Notion, cada uma é um campo da base, não texto solto. */}
         <section className="grid gap-x-10 rounded-card bg-surface px-5 py-3 shadow-surface md:grid-cols-2">
           <div>
@@ -322,7 +322,7 @@ async function Overview({ id, summary, detail, me }: { id: number; summary: Acco
             <ul className="p-1.5">
               {tasks.map((t) => (
                 <li key={t.id}>
-                  <Link href={`/clientes/${id}?tarefa=${t.id}`} scroll={false} className="flex min-h-11 items-center gap-3 rounded-inner px-3 hover:bg-hover">
+                  <Link href={`/clientes/${id}?tarefa=${t.id}`} scroll={false} className="flex min-h-[60px] items-center gap-4 rounded-inner px-4 py-2 hover:bg-hover">
                     <span className={cx('size-2 shrink-0 rounded-full', t.blocked ? 'bg-lilac' : t.category === 'em_andamento' ? 'bg-blue-mark' : 'bg-fg-4')} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[13.5px] font-medium">{t.title}</span>

@@ -240,8 +240,8 @@ body {
     var(--canvas);
   color: var(--text);
   font-family: var(--font-sans);
-  font-size: 13.5px;
-  line-height: 1.5;
+  font-size: 14px;
+  line-height: 1.55;
   font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
   -webkit-font-smoothing: antialiased;
 }
@@ -363,3 +363,10 @@ body {
 .prose-echo .mention:hover { text-decoration: underline; text-underline-offset: 2px; }
 .prose-echo p.is-editor-empty:first-child::before { content: attr(data-placeholder); color: var(--text-4); float: left; height: 0; pointer-events: none; }
 .prose-echo.compact { font-size: 13.5px; }
+
+/* Fundo do canvas de rotina: pontos discretos, como uma prancheta. */
+.canvas-dots {
+  background-color: var(--sunken);
+  background-image: radial-gradient(circle, var(--line) 1px, transparent 1.2px);
+  background-size: 22px 22px;
+}

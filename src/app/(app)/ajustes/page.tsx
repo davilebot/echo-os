@@ -42,7 +42,7 @@ export default async function AjustesPage() {
   return (
     <>
       <PageHeader title="Ajustes" />
-      <div className="mx-auto grid w-full max-w-[1104px] gap-6 px-4 pt-2 pb-32 md:px-10">
+      <div className="mx-auto grid w-full max-w-[1180px] gap-8 px-5 pt-4 pb-36 md:px-12">
         <section className="grid gap-3">
           <div className="flex items-end justify-between gap-4 px-1">
             <div>

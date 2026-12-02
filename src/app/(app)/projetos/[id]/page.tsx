@@ -27,7 +27,7 @@ export default async function ProjetoPage({ params }: { params: Promise<{ id: st
   return (
     <>
       <PageHeader
-        eyebrow={<Link href={`/espacos/${row.spaceId}`} className="hover:text-fg">{row.space}</Link>}
+        eyebrow={<Link href="/projetos" className="hover:text-fg">Projetos · {row.space}</Link>}
         title={row.p.name}
         actions={
           <span className="flex flex-wrap items-center gap-2 text-[13px] text-fg-3">
@@ -39,7 +39,7 @@ export default async function ProjetoPage({ params }: { params: Promise<{ id: st
           </span>
         }
       />
-      <div className="mx-auto grid w-full max-w-[1180px] grid-cols-[minmax(0,1fr)] gap-5 px-4 pt-2 pb-32 md:px-10">
+      <div className="mx-auto grid w-full max-w-[1180px] grid-cols-[minmax(0,1fr)] gap-8 px-5 pt-4 pb-36 md:px-12">
         {tracks.length ? (
           <section className={cx('grid grid-cols-[minmax(0,1fr)] gap-6 rounded-card bg-surface p-4 shadow-surface md:p-5', tracks.length > 1 && 'lg:grid-cols-2')}>
             {tracks.map((t) => <RoutineTrack key={t.id} track={t} href={(taskId) => `/projetos/${id}?tarefa=${taskId}`} />)}

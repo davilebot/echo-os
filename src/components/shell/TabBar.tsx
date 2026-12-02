@@ -12,15 +12,15 @@ import type { ShellProps } from './Sidebar';
 import { ThemeSegmented } from './ThemeChoice';
 
 /** Celular: barra de abas flutuante em vidro. O resto mora no "Mais". */
-export function TabBar({ inbox, spaces, settings }: ShellProps) {
+export function TabBar({ inbox, settings }: ShellProps) {
   const pathname = usePathname();
   const [more, setMore] = useState(false);
   useEffect(() => setMore(false), [pathname]);
   const tabs = [
-    { href: '/inicio', label: 'Início', icon: 'inicio' as const },
+    { href: '/inicio', label: 'Início', icon: 'inicio' as const, badge: inbox },
     { href: '/tarefas', label: 'Tarefas', icon: 'tarefa' as const },
     { href: '/clientes', label: 'Clientes', icon: 'empresa' as const },
-    { href: '/caixa', label: 'Caixa', icon: 'caixa' as const, badge: inbox },
+    { href: '/projetos', label: 'Projetos', icon: 'espaco' as const },
   ];
   const item = 'relative flex flex-1 flex-col items-center gap-0.5 rounded-full py-1.5 text-[10.5px] font-medium';
   return (
@@ -49,9 +49,6 @@ export function TabBar({ inbox, spaces, settings }: ShellProps) {
               <Icon name="busca" /> Buscar ou criar…
             </button>
             <Link href="/conhecimento" className="flex h-11 items-center gap-3 rounded-inner px-3 text-[14px] hover:bg-hover"><Icon name="livro" /> Conhecimento</Link>
-            {spaces.map((space) => (
-              <Link key={space.id} href={`/espacos/${space.id}`} className="flex h-11 items-center gap-3 rounded-inner px-3 text-[14px] hover:bg-hover"><Icon name="espaco" /> {space.name}</Link>
-            ))}
             {settings ? <Link href="/ajustes" className="flex h-11 items-center gap-3 rounded-inner px-3 text-[14px] hover:bg-hover"><Icon name="ajustes" /> Ajustes</Link> : null}
             <div className="flex items-center justify-between px-3 pt-2">
               <ThemeSegmented />

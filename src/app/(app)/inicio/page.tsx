@@ -1,22 +1,37 @@
+import { desc, eq } from 'drizzle-orm';
 import Link from 'next/link';
 
+import { markRead } from '@/app/(app)/task-actions';
+import { cx } from '@/components/cx';
+import { Icon, type IconName } from '@/components/icons';
 import { Badge, Card, PageHeader, StageCard } from '@/components/ui';
 import { DueBadge } from '@/components/views/TaskViews';
 import { canSeeMoney } from '@/lib/access';
 import { HEALTH_LABEL, listAccounts } from '@/lib/accounts';
-import { addDays, longDate, money, todayISO } from '@/lib/format';
+import { addDays, longDate, money, relativeTime, todayISO } from '@/lib/format';
+import { db } from '@/db';
+import { notifications } from '@/db/schema';
 import { getMe } from '@/lib/session';
 import { listTasks, type TaskRow } from '@/lib/tasks';
 import { HEALTH_TONE } from '@/lib/tones';
 
 export const metadata = { title: 'Início' };
 
+const EVENT_ICON: Record<string, IconName> = { mencao: 'conversas', atribuicao: 'tarefa', bloqueio_resolvido: 'bloqueio', prazo: 'relogio', comentario: 'nota' };
+
+function noteHref(type: string, id: number) {
+  if (type === 'tarefa') return `/inicio?tarefa=${id}`;
+  if (type === 'conta') return `/clientes/${id}`;
+  if (type === 'pagina') return `/paginas/${id}`;
+  return '/inicio';
+}
+
 function Row({ task }: { task: TaskRow }) {
   return (
-    <Link href={`/inicio?tarefa=${task.id}`} scroll={false} className="flex min-h-12 items-center gap-3 rounded-inner px-3 hover:bg-hover">
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13.5px] font-medium">{task.title}</span>
-        <span className="block truncate text-[12px] text-fg-3">{task.account ? `${task.account} · ` : ''}{task.service ?? task.project}{task.assignee ? ` · ${task.assignee}` : ''}</span>
+    <Link href={`/inicio?tarefa=${task.id}`} scroll={false} className="flex min-h-[60px] flex-col items-start gap-2 rounded-inner px-4 py-3 hover:bg-hover sm:flex-row sm:items-center sm:gap-4 sm:py-2">
+      <span className="w-full min-w-0 flex-1">
+        <span className="block text-[14px] font-medium sm:truncate">{task.title}</span>
+        <span className="mt-0.5 block truncate text-[12.5px] text-fg-3">{task.account ? `${task.account} · ` : ''}{task.service ?? task.project}{task.assignee ? ` · ${task.assignee}` : ''}</span>
       </span>
       {task.blocked ? <Badge tone="lilac">Bloqueada</Badge> : <DueBadge task={task} />}
     </Link>
@@ -30,7 +45,12 @@ function Row({ task }: { task: TaskRow }) {
 export default async function InicioPage() {
   const me = await getMe();
   const team = me.role === 'diretoria';
-  const [tasks, accounts] = await Promise.all([listTasks(me, team ? { open: true } : { assigneeId: me.id, open: true }), listAccounts(me)]);
+  const [tasks, accounts, notes] = await Promise.all([
+    listTasks(me, team ? { open: true } : { assigneeId: me.id, open: true }),
+    listAccounts(me),
+    db.select().from(notifications).where(eq(notifications.personId, me.id)).orderBy(desc(notifications.createdAt)).limit(5),
+  ]);
+  const unread = notes.filter((n) => !n.readAt).length;
   const today = todayISO();
   const week = addDays(today, 7);
   const late = tasks.filter((t) => !t.blocked && t.due && t.due < today);
@@ -51,8 +71,8 @@ export default async function InicioPage() {
   return (
     <>
       <PageHeader eyebrow={longDate(today)} title={`${hello}, ${me.name.split(' ')[0]}`} />
-      <div className="mx-auto grid w-full max-w-[1180px] gap-5 px-4 pt-2 pb-32 md:px-10 lg:grid-cols-[minmax(0,1fr)_360px]">
-        <div className="grid content-start gap-3">
+      <div className="mx-auto grid w-full max-w-[1180px] gap-8 px-5 pt-4 pb-36 md:px-12 lg:grid-cols-[minmax(0,1fr)_380px]">
+        <div className="grid content-start gap-5">
           <h2 className="caps px-1">{team ? 'Fila da equipe' : 'Sua fila'}</h2>
           {stages.map((stage, i) => (
             <StageCard key={stage.title} index={i + 1} title={stage.title} count={stage.list.length} current={i === current}>
@@ -61,15 +81,38 @@ export default async function InicioPage() {
             </StageCard>
           ))}
         </div>
-        <aside className="grid content-start gap-5">
-          <div className="grid grid-cols-2 gap-3">
-            <div className="rounded-card bg-surface px-4 py-3 shadow-surface">
+        <aside className="grid content-start gap-8">
+          <Card
+            title={unread ? `Avisos · ${unread} ${unread === 1 ? 'novo' : 'novos'}` : 'Avisos'}
+            padded={false}
+            actions={unread ? <form action={async () => { 'use server'; await markRead(); }}><button type="submit" className="cursor-pointer text-[12.5px] text-fg-3 hover:text-fg">Marcar como lidos</button></form> : null}
+          >
+            {notes.length ? (
+              <ul className="p-2">
+                {notes.map((n) => (
+                  <li key={n.id}>
+                    <Link href={noteHref(n.entityType, n.entityId)} scroll={false} className="flex items-start gap-3 rounded-inner px-3 py-3 hover:bg-hover">
+                      <Icon name={EVENT_ICON[n.event] ?? 'sino'} className={cx('mt-0.5 size-4 shrink-0', n.readAt ? 'text-fg-4' : 'text-accent')} />
+                      <span className="min-w-0 flex-1">
+                        <span className={cx('block text-[13.5px] leading-snug', n.readAt ? 'text-fg-3' : 'font-medium')}>{n.title}</span>
+                        <span className="mt-0.5 block text-[12px] text-fg-4">{relativeTime(n.createdAt)}</span>
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="px-6 py-5 text-[13px] text-fg-3">Quando alguém te mencionar ou te passar uma tarefa, aparece aqui.</p>
+            )}
+          </Card>
+          <div className="grid grid-cols-2 gap-4">
+            <div className="rounded-card bg-surface px-5 py-4 shadow-surface">
               <p className="text-[12px] text-fg-3">Clientes</p>
               <p className="font-display text-[26px] font-semibold tabular-nums">{accounts.length}</p>
               <p className="text-[11.5px] text-fg-4">{attention.length} pedem atenção</p>
             </div>
             {canSeeMoney(me) ? (
-              <div className="rounded-card bg-surface px-4 py-3 shadow-surface">
+              <div className="rounded-card bg-surface px-5 py-4 shadow-surface">
                 <p className="text-[12px] text-fg-3">Mensalidade</p>
                 <p className="font-display text-[22px] leading-[39px] font-semibold tabular-nums">{money(accounts.reduce((s, a) => s + a.mrrCents, 0))}</p>
                 <p className="text-[11.5px] text-fg-4">contratos ativos</p>
@@ -77,10 +120,10 @@ export default async function InicioPage() {
             ) : null}
           </div>
           <Card title="Carteira" padded={false} actions={<Link href="/clientes" className="text-[12.5px] text-fg-3 hover:text-fg">Ver todos</Link>}>
-            <ul className="p-1.5">
+            <ul className="p-2">
               {accounts.sort((a, b) => ({ risco: 0, atencao: 1, boa: 2 })[a.health] - ({ risco: 0, atencao: 1, boa: 2 })[b.health]).map((a) => (
                 <li key={a.id}>
-                  <Link href={`/clientes/${a.id}`} className="grid gap-0.5 rounded-inner px-3 py-2.5 hover:bg-hover">
+                  <Link href={`/clientes/${a.id}`} className="grid gap-1 rounded-inner px-4 py-3 hover:bg-hover">
                     <span className="flex items-center gap-2">
                       <b className="truncate text-[13.5px] font-semibold">{a.name}</b>
                       <Badge tone={HEALTH_TONE[a.health]} className="ml-auto">{HEALTH_LABEL[a.health]}</Badge>
