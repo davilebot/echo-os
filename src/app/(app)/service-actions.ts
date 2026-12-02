@@ -61,7 +61,7 @@ export async function setServiceOwner(projectId: number, ownerId: number): Promi
     .leftJoin(templateSteps, eq(templateSteps.id, tasks.templateStepId))
     .leftJoin(projectTemplates, eq(projectTemplates.id, templateSteps.templateId))
     .where(and(eq(tasks.projectId, projectId), sql`${statuses.category} not in ('concluido','cancelado')`));
-  const [membership] = await db.select({ supervisorId: memberships.supervisorId }).from(memberships).where(eq(memberships.personId, ownerId)).limit(1);
+  const [membership] = await db.select({ supervisorId: memberships.supervisorId }).from(memberships).where(and(eq(memberships.personId, ownerId), isNull(memberships.endOn))).limit(1);
   const fromOwner = (t: (typeof open)[number]) => (project.ownerId ? t.assigneeId === project.ownerId : t.assigneeId === null);
   const mine = open.filter((t) => t.audience !== 'gestor' && fromOwner(t)).map((t) => t.id);
   const gestor = open.filter((t) => t.audience === 'gestor').map((t) => t.id);

@@ -370,3 +370,21 @@ body {
   background-image: radial-gradient(circle, var(--line) 1px, transparent 1.2px);
   background-size: 22px 22px;
 }
+
+/* Organograma: árvore de cima para baixo, com as linhas ligando gestor e equipe. */
+.org-tree ul { display: flex; justify-content: center; position: relative; padding-top: 28px; }
+.org-tree > ul { padding-top: 0; }
+.org-tree li { list-style: none; position: relative; display: flex; flex-direction: column; align-items: center; padding: 28px 10px 0; }
+.org-tree > ul > li { padding-top: 0; }
+.org-tree li::before, .org-tree li::after { content: ''; position: absolute; top: 0; right: 50%; width: 50%; height: 28px; border-top: 1.5px solid var(--org-line); }
+.org-tree li::after { right: auto; left: 50%; border-left: 1.5px solid var(--org-line); }
+.org-tree li:only-child::before { display: none; }
+.org-tree li:only-child::after { border-top: 0; }
+.org-tree li:first-child::before, .org-tree li:last-child::after { border: 0; }
+.org-tree li:last-child::before { border-right: 1.5px solid var(--org-line); border-top-right-radius: 10px; }
+.org-tree li:first-child::after { border-top-left-radius: 10px; }
+.org-tree > ul > li::before, .org-tree > ul > li::after { display: none; }
+.org-tree ul ul::before { content: ''; position: absolute; top: 0; left: 50%; height: 28px; border-left: 1.5px solid var(--org-line); }
+:root { --org-line: rgb(20 23 27 / 0.16); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) { --org-line: rgb(255 255 255 / 0.18); } }
+:root[data-theme='dark'] { --org-line: rgb(255 255 255 / 0.18); }

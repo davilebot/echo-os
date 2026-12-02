@@ -43,6 +43,14 @@ export default async function AjustesPage() {
     <>
       <PageHeader title="Ajustes" />
       <div className="mx-auto grid w-full max-w-[1180px] gap-8 px-5 pt-4 pb-36 md:px-12">
+        <Link href="/ajustes/equipe" className="flex items-center gap-4 rounded-card bg-surface p-5 shadow-surface transition-shadow hover:shadow-pop">
+          <span className="grid size-10 shrink-0 place-items-center rounded-full bg-accent-soft text-accent"><Icon name="pessoas" className="size-5" /></span>
+          <span className="min-w-0 flex-1">
+            <b className="block text-[15px] font-semibold">Equipe e organograma</b>
+            <span className="block text-[13px] text-fg-3">Times, cargos e quem é gestor de quem. É isso que decide para quem vai a rotina do gestor.</span>
+          </span>
+          <Icon name="chevron" className="size-4 shrink-0 text-fg-4" />
+        </Link>
         <section className="grid gap-3">
           <div className="flex items-end justify-between gap-4 px-1">
             <div>
