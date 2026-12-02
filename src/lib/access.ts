@@ -3,7 +3,7 @@ import 'server-only';
 import { and, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm';
 
 import { db } from '@/db';
-import { accounts, grants, projects } from '@/db/schema';
+import { accounts, environments, grants, pages, projects, tasks } from '@/db/schema';
 import type { Me } from './session';
 
 /**
@@ -18,7 +18,12 @@ export async function visibleAccountIds(me: Me): Promise<number[] | 'all'> {
     .select({ id: grants.objectId })
     .from(grants)
     .where(and(eq(grants.personId, me.id), eq(grants.objectType, 'conta'), or(isNull(grants.until), gte(grants.until, today))));
-  return [...new Set([...own, ...granted].map((row) => row.id))];
+  // Quem cuida de um serviço na conta, ou tem tarefa nela, também enxerga a conta.
+  const working = await db
+    .selectDistinct({ id: projects.accountId })
+    .from(projects)
+    .where(and(sql`${projects.accountId} is not null`, or(eq(projects.ownerId, me.id), sql`exists (select 1 from ${tasks} t where t.project_id = ${projects.id} and t.assignee_id = ${me.id})`)));
+  return [...new Set([...own, ...granted, ...working].map((row) => row.id!))];
 }
 
 export async function canSeeAccount(me: Me, accountId: number): Promise<boolean> {
@@ -35,6 +40,15 @@ export async function visibleProjectIds(me: Me): Promise<number[] | 'all'> {
     .from(projects)
     .where(or(accountIds.length ? inArray(projects.accountId, accountIds) : sql`false`, eq(projects.ownerId, me.id)));
   return rows.map((row) => row.id);
+}
+
+/** Página: pessoal só do dono; presa a cliente só para quem vê o cliente. */
+export async function canSeePage(me: Me, pageId: number): Promise<boolean> {
+  const [row] = await db.select({ page: pages, env: environments }).from(pages).leftJoin(environments, eq(environments.id, pages.environmentId)).where(eq(pages.id, pageId));
+  if (!row) return false;
+  if (row.env?.kind === 'pessoal') return row.env.ownerId === me.id;
+  if (row.page.entityType === 'conta' && row.page.entityId) return canSeeAccount(me, row.page.entityId);
+  return true;
 }
 
 export const canSeeMoney = (me: Me) => me.role === 'diretoria' || me.role === 'gestor';

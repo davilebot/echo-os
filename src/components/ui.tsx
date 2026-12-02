@@ -142,7 +142,7 @@ export function PageHeader({ eyebrow, title, actions }: { eyebrow?: ReactNode; t
     <header
       className={cx(
         'sticky top-0 z-30 flex flex-wrap items-end gap-x-6 gap-y-3 px-4 pt-4 pb-3 md:px-10 md:pt-5 md:pb-4',
-        'bg-canvas/80 backdrop-blur-xl backdrop-saturate-150',
+        'bg-canvas md:bg-canvas/80 md:backdrop-blur-xl md:backdrop-saturate-150',
         "after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-3.5 after:bg-linear-to-b after:from-canvas/70 after:to-transparent after:content-['']",
       )}
     >

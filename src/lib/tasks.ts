@@ -46,7 +46,7 @@ export type TaskRow = {
   account: string | null;
   startOn: string | null;
   dueOn: string | null;
-  /** O prazo que vale para atraso: o combinado com o cliente, ou o interno. */
+  /** O prazo que vale para atraso. Hoje é o próprio prazo da tarefa. */
   due: string | null;
   lateDays: number;
   done: boolean;

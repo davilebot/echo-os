@@ -18,7 +18,7 @@ import { getMe } from '@/lib/session';
 import { listTasks, taskOptions } from '@/lib/tasks';
 import { RoutineTrack } from '@/components/routines/RoutineTrack';
 import { db } from '@/db';
-import { projectTemplates, services as servicesTable } from '@/db/schema';
+import { services as servicesTable } from '@/db/schema';
 import { routineTracks } from '@/lib/routine-engine';
 import { asc, sql } from 'drizzle-orm';
 import { AddService, OwnerSelect } from './ServiceControls';
@@ -449,7 +449,7 @@ function Connections({ detail }: { detail: AccountDetail }) {
 async function ServicesTab({ id, detail, money$, today }: { id: number; detail: AccountDetail; money$: boolean; today: string }) {
   const [options, catalog] = await Promise.all([
     taskOptions(),
-    db.select({ id: servicesTable.id, name: servicesTable.name, billing: servicesTable.billingDefault, routines: sql<number>`(select count(*) from ${projectTemplates} r where r.service_id = ${servicesTable.id})::int` }).from(servicesTable).where(sql`${servicesTable.active}`).orderBy(asc(servicesTable.name)),
+    db.select({ id: servicesTable.id, name: servicesTable.name, billing: servicesTable.billingDefault, routines: sql<number>`(select count(*) from project_templates r where r.service_id = "services"."id")::int` }).from(servicesTable).where(sql`${servicesTable.active}`).orderBy(asc(servicesTable.name)),
   ]);
   const people = options.people;
   const items = detail.contracts.flatMap((c) => c.items.map((i) => ({ ...i, contract: c })));

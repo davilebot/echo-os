@@ -48,7 +48,7 @@ export function AddService({ accountId, ownerId, services, people }: { accountId
       action={(form) =>
         start(async () => {
           const serviceId = Number(form.get('serviceId'));
-          const r = await addService({ accountId, serviceId, ownerId: Number(form.get('ownerId')) || null, amountCents: Math.round(Number(String(form.get('amount') || '0').replace(',', '.')) * 100), billing: services.find((s) => s.id === serviceId)?.billing ?? 'mensal', startOn: String(form.get('startOn')) });
+          const r = await addService({ accountId, serviceId, ownerId: Number(form.get('ownerId')) || null, amountCents: parseMoney(String(form.get('amount') ?? '')), billing: services.find((s) => s.id === serviceId)?.billing ?? 'mensal', startOn: String(form.get('startOn')) });
           if (!r.ok) toast(r.error);
           else {
             toast(`Serviço adicionado. A rotina criou ${r.created} ${r.created === 1 ? 'tarefa' : 'tarefas'}.`);
@@ -84,4 +84,13 @@ export function AddService({ accountId, ownerId, services, people }: { accountId
       </div>
     </form>
   );
+}
+
+/** Valor em reais no jeito brasileiro ("1.500,50", "1500", "1500.5") para centavos. NaN se não for número. */
+function parseMoney(raw: string): number {
+  const text = raw.replace(/[R$\s]/g, '');
+  if (!text) return 0;
+  const normal = text.includes(',') ? text.replace(/\./g, '').replace(',', '.') : /^\d{1,3}(\.\d{3})+$/.test(text) ? text.replace(/\./g, '') : text;
+  const value = Number(normal);
+  return Number.isFinite(value) ? Math.round(value * 100) : Number.NaN;
 }

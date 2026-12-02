@@ -491,7 +491,7 @@ export function TaskViews({ rows, options, showAccount = true, projectId, defaul
   return (
     <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
       <div className="flex flex-wrap items-center gap-x-1 gap-y-2 border-b border-line pb-px">
-        <div role="tablist" aria-label="Visões" className="-mb-px flex overflow-x-auto">
+        <div role="tablist" aria-label="Visões" className="-mb-px flex min-w-0 max-w-full overflow-x-auto">
           {VIEWS.map((v) => (
             <button key={v.key} role="tab" type="button" aria-selected={view === v.key} onClick={() => setView(v.key)} className={cx('flex h-9 shrink-0 cursor-pointer items-center gap-1.5 border-b-2 px-2.5 text-[13px] font-medium transition-colors', view === v.key ? 'border-accent-mark text-fg' : 'border-transparent text-fg-3 hover:text-fg-2')}>
               <Icon name={v.icon} className="size-4" />

@@ -54,8 +54,11 @@ export type AccountSummary = {
 /**
  * Situação e saúde calculadas, uma regra só (MODELO_DE_DADOS §4):
  * risco = sinal de risco aberto ou último mês de vigência sem renovação automática;
- * atenção = tarefa atrasada no prazo do cliente, bloqueio aberto ou sinal de atenção.
+ * atenção = tarefa do cliente atrasada, bloqueio aberto ou sinal de atenção.
  */
+/** Lembretes da rotina do gestor não contam como atraso do cliente: são acompanhamento interno. */
+const GESTOR = sql`exists (select 1 from template_steps ts join project_templates r on r.id = ts.template_id where ts.id = ${tasks.templateStepId} and r.audience = 'gestor')`;
+
 export async function listAccounts(me: Me, only?: number[]): Promise<AccountSummary[]> {
   const ids = await visibleAccountIds(me);
   const scope = ids === 'all' ? only : (only ?? ids).filter((id) => ids.includes(id));
@@ -94,8 +97,8 @@ export async function listAccounts(me: Me, only?: number[]): Promise<AccountSumm
       .select({
         accountId: projects.accountId,
         open: sql<number>`count(*) filter (where ${statuses.category} not in ('concluido','cancelado'))::int`,
-        late: sql<number>`count(*) filter (where ${statuses.category} not in ('concluido','cancelado') and ${tasks.dueOn} < ${today})::int`,
-        lateTitle: sql<string | null>`min(${tasks.title}) filter (where ${statuses.category} not in ('concluido','cancelado') and ${tasks.dueOn} < ${today})`,
+        late: sql<number>`count(*) filter (where ${statuses.category} not in ('concluido','cancelado') and ${tasks.dueOn} < ${today} and not ${GESTOR})::int`,
+        lateTitle: sql<string | null>`min(${tasks.title}) filter (where ${statuses.category} not in ('concluido','cancelado') and ${tasks.dueOn} < ${today} and not ${GESTOR})`,
       })
       .from(tasks)
       .innerJoin(projects, eq(projects.id, tasks.projectId))

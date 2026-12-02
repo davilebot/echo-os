@@ -7,7 +7,7 @@ import { BlockEditor } from '@/components/editor/BlockEditor';
 import { Badge } from '@/components/ui';
 import { db } from '@/db';
 import { accounts, environments, mentions, organizations, pages, people, tasks } from '@/db/schema';
-import { canSeeAccount } from '@/lib/access';
+import { canSeePage } from '@/lib/access';
 import { relativeTime } from '@/lib/format';
 import { getMe } from '@/lib/session';
 import { TitleInput } from './TitleInput';
@@ -18,8 +18,7 @@ export default async function PaginaPage({ params }: { params: Promise<{ id: str
   const [row] = await db.select({ page: pages, env: environments, owner: people.name }).from(pages).leftJoin(environments, eq(environments.id, pages.environmentId)).leftJoin(people, eq(people.id, pages.ownerId)).where(eq(pages.id, id));
   if (!row) notFound();
   const { page } = row;
-  if (row.env?.kind === 'pessoal' && row.env.ownerId !== me.id) notFound();
-  if (page.entityType === 'conta' && page.entityId && !(await canSeeAccount(me, page.entityId))) notFound();
+  if (!(await canSeePage(me, page.id))) notFound();
 
   const [back, out] = await Promise.all([
     db.select({ type: mentions.sourceType, id: mentions.sourceId }).from(mentions).where(and(eq(mentions.targetType, 'pagina'), eq(mentions.targetId, id))),

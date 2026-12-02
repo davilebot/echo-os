@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState, useTransition } from 'react';
 
 import { logout } from '@/app/actions';
+import { createPage } from '@/app/(app)/task-actions';
 import { searchEverything, type SearchHit } from '@/app/(app)/search-actions';
 import { Icon, type IconName } from '@/components/icons';
 import { MAIN } from './Sidebar';
@@ -103,7 +104,7 @@ export function CommandPalette() {
           </Command.Group>
         ) : null}
         <Command.Group heading="Criar">
-          <Command.Item value="nova página" onSelect={() => go(`/paginas/nova${query ? `?titulo=${encodeURIComponent(query)}` : ''}`)} className={item}>
+          <Command.Item value="nova página" onSelect={() => { setOpen(false); setQuery(''); void createPage(query); }} className={item}>
             <Icon name="pagina" className="text-fg-2" />
             Nova página{query ? <span className="text-fg-3">“{query}”</span> : null}
           </Command.Item>

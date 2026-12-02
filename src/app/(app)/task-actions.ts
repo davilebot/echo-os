@@ -22,7 +22,9 @@ import {
   type Doc,
   type EntityType,
 } from '@/db/schema';
-import { visibleProjectIds } from '@/lib/access';
+import { canSeePage, visibleProjectIds } from '@/lib/access';
+import { environments } from '@/db/schema';
+import { redirect } from 'next/navigation';
 import { addDays, todayISO } from '@/lib/format';
 import { advanceRoutine } from '@/lib/routine-engine';
 import { getMe, type Me } from '@/lib/session';
@@ -112,12 +114,28 @@ async function completionBlocker(taskId: number): Promise<string | null> {
  * conclusão real, com o atraso definido na dependência.
  */
 async function releaseSuccessors(me: Me, taskId: number) {
-  const next = await db.select({ id: tasks.id, lag: taskDependencies.lagDays, dueOn: tasks.dueOn }).from(taskDependencies).innerJoin(tasks, eq(tasks.id, taskDependencies.afterId)).where(eq(taskDependencies.beforeId, taskId));
-  const today = todayISO();
-  for (const t of next) {
-    const dueOn = addDays(today, t.lag);
-    await db.update(tasks).set({ dueOn, startOn: today }).where(eq(tasks.id, t.id));
-    await audit(me, 'tarefa', t.id, 'liberada', t.dueOn, dueOn);
+  // A sucessora direta conta da conclusão de hoje; as seguintes, ainda abertas,
+  // andam junto em cascata a partir do novo prazo da anterior.
+  const queue: Array<{ id: number; base: string; direct: boolean }> = [{ id: taskId, base: todayISO(), direct: true }];
+  const seen = new Set<number>();
+  while (queue.length) {
+    const { id, base, direct } = queue.shift()!;
+    const next = await db
+      .select({ id: tasks.id, lag: taskDependencies.lagDays, dueOn: tasks.dueOn, category: statuses.category })
+      .from(taskDependencies)
+      .innerJoin(tasks, eq(tasks.id, taskDependencies.afterId))
+      .innerJoin(statuses, eq(statuses.id, tasks.statusId))
+      .where(eq(taskDependencies.beforeId, id));
+    for (const t of next) {
+      if (seen.has(t.id) || t.category === 'concluido' || t.category === 'cancelado') continue;
+      seen.add(t.id);
+      const dueOn = addDays(base, t.lag);
+      if (dueOn !== t.dueOn) {
+        await db.update(tasks).set(direct ? { dueOn, startOn: base } : { dueOn }).where(eq(tasks.id, t.id));
+        await audit(me, 'tarefa', t.id, direct ? 'liberada' : 'dueOn', t.dueOn, dueOn);
+      }
+      queue.push({ id: t.id, base: dueOn, direct: false });
+    }
   }
 }
 
@@ -260,7 +278,7 @@ export async function markRead(notificationId?: number) {
 export async function savePage(pageId: number, doc: Doc, title?: string): Promise<Result> {
   const me = await getMe();
   const [page] = await db.select().from(pages).where(eq(pages.id, pageId));
-  if (!page) return { ok: false, error: 'Página não encontrada.' };
+  if (!page || !(await canSeePage(me, pageId))) return { ok: false, error: 'Página não encontrada.' };
   await db
     .update(pages)
     .set({ content: doc, ...(title !== undefined ? { title: title.trim() || 'Sem título' } : {}), updatedAt: new Date(), updatedById: me.id, revision: sql`${pages.revision} + 1` })
@@ -271,8 +289,18 @@ export async function savePage(pageId: number, doc: Doc, title?: string): Promis
 
 export async function renamePage(pageId: number, title: string): Promise<Result> {
   const me = await getMe();
+  if (!(await canSeePage(me, pageId))) return { ok: false, error: 'Página não encontrada.' };
   await db.update(pages).set({ title: title.trim() || 'Sem título', updatedAt: new Date(), updatedById: me.id }).where(eq(pages.id, pageId));
   revalidatePath('/', 'layout');
   return { ok: true };
 }
 
+
+/** Nova página no ambiente pessoal de quem pediu. Só por ação: abrir uma tela nunca cria nada. */
+export async function createPage(title?: string) {
+  const me = await getMe();
+  let [env] = await db.select().from(environments).where(and(eq(environments.kind, 'pessoal'), eq(environments.ownerId, me.id)));
+  if (!env) [env] = await db.insert(environments).values({ name: 'Pessoal', kind: 'pessoal', ownerId: me.id }).returning();
+  const [page] = await db.insert(pages).values({ environmentId: env.id, title: title?.trim() || 'Sem título', kind: 'nota', ownerId: me.id, updatedById: me.id }).returning({ id: pages.id });
+  redirect(`/paginas/${page.id}`);
+}

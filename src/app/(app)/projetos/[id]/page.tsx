@@ -41,7 +41,7 @@ export default async function ProjetoPage({ params }: { params: Promise<{ id: st
       />
       <div className="mx-auto grid w-full max-w-[1180px] grid-cols-[minmax(0,1fr)] gap-5 px-4 pt-2 pb-32 md:px-10">
         {tracks.length ? (
-          <section className={cx('grid gap-6 rounded-card bg-surface p-5 shadow-surface', tracks.length > 1 && 'lg:grid-cols-2')}>
+          <section className={cx('grid grid-cols-[minmax(0,1fr)] gap-6 rounded-card bg-surface p-4 shadow-surface md:p-5', tracks.length > 1 && 'lg:grid-cols-2')}>
             {tracks.map((t) => <RoutineTrack key={t.id} track={t} href={(taskId) => `/projetos/${id}?tarefa=${taskId}`} />)}
           </section>
         ) : null}

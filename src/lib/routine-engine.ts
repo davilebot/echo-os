@@ -39,13 +39,15 @@ async function decisionType(db: DB) {
 async function audienceOwner(db: DB, project: typeof s.projects.$inferSelect, audience: s.RoutineAudience) {
   if (audience === 'responsavel' || !project.ownerId) return project.ownerId;
   const [m] = await db.select({ supervisorId: s.memberships.supervisorId }).from(s.memberships).where(and(eq(s.memberships.personId, project.ownerId), isNull(s.memberships.endOn))).limit(1);
-  return m?.supervisorId ?? project.ownerId;
+  return m?.supervisorId ?? null;
 }
 
 async function generateFrom(db: DB, project: typeof s.projects.$inferSelect, steps: Step[], startIndex: number, base: string, prevTaskId: number | null, occurrence: number, actorId: number) {
   const status = await firstStatus(db);
   const [routine] = await db.select().from(s.projectTemplates).where(eq(s.projectTemplates.id, steps[0].templateId));
   const owner = await audienceOwner(db, project, routine.audience);
+  // Sem gestor acima do responsável, a rotina do gestor não tem para quem ir.
+  if (routine.audience === 'gestor' && !owner) return [];
   const decision = await decisionType(db);
   let prev = prevTaskId;
   let date = base;
@@ -122,7 +124,6 @@ export async function advanceRoutine(db: DB, taskId: number, actorId: number, to
   if (step.kind === 'decisao' && task.answer === 'nao') {
     if (!step.jumpToStepId) return [];
     target = steps.findIndex((st) => st.id === step.jumpToStepId);
-    if (target <= index) occurrence += 1;
   }
   const after = steps[target];
   if (!after) return [];
@@ -188,6 +189,8 @@ export async function routineTracks(db: DB, projectId: number) {
       name: routine.name,
       audience: routine.audience,
       cycle: Math.max(1, ...mine.map((t) => t.occurrence)),
+      // Encerrada: já começou e não sobrou nada aberto (um "não" sem destino, por exemplo).
+      ended: mine.length > 0 && openIds.length === 0,
       assignee: mine[0]?.assignee ?? null,
       steps: steps.map((st) => {
         const last = mine.filter((t) => t.stepId === st.id).sort((a, b) => b.occurrence - a.occurrence || b.id - a.id)[0];

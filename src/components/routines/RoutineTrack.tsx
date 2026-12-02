@@ -9,6 +9,7 @@ export type Track = {
   name: string;
   audience: 'responsavel' | 'gestor';
   cycle: number;
+  ended?: boolean;
   assignee: string | null;
   steps: Array<{ id: number; kind: 'passo' | 'decisao' | 'repetir'; title: string; delayDays: number; jumpTo: number | null; state: string; taskId: number | null; dueOn: string | null; answer: 'sim' | 'nao' | null }>;
 };
@@ -19,17 +20,18 @@ export type Track = {
  */
 export function RoutineTrack({ track, href }: { track: Track; href: (taskId: number) => string }) {
   return (
-    <div className="grid content-start gap-2">
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-2">
       <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
         <b className="font-semibold">{track.name}</b>
         <span className="text-fg-3">{track.audience === 'gestor' ? 'rotina do gestor' : 'rotina do responsável'}{track.assignee ? ` · ${track.assignee}` : ''}</span>
-        {track.cycle > 1 ? <span className="ml-auto text-fg-3">ciclo {track.cycle}</span> : null}
+        {track.ended ? <span className="ml-auto rounded-full bg-fill px-2 text-[11.5px] text-fg-2">Rotina encerrada</span> : track.cycle > 1 ? <span className="ml-auto text-fg-3">ciclo {track.cycle}</span> : null}
       </div>
       <div className="flex flex-wrap gap-x-3 text-[11.5px] text-fg-4">
-        <span>● agora</span><span>○ previsto, com data</span><span>+Nd ainda não criado</span>
+        <span>● agora</span><span>○ previsto, com data</span><span>+3d: ainda não criado, nasce 3 dias depois do anterior</span>
       </div>
-      <ol className="grid gap-0.5">
+      <ol className="grid grid-cols-[minmax(0,1fr)] gap-0.5">
         {track.steps.map((st, i) => {
+          if (track.ended && !st.taskId) return null;
           const body = (
             <>
               <span

@@ -5,8 +5,8 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 
 import { db } from '@/db';
-import { auditLog, contractItems, contracts, projectTemplates, projects, services, statuses, taskTypes, tasks, templateSteps, type Billing, type RoutineAudience, type StepKind } from '@/db/schema';
-import { canConfigure, canSeeAccount } from '@/lib/access';
+import { accounts, auditLog, contractItems, memberships, people, contracts, projectTemplates, projects, services, statuses, taskTypes, tasks, templateSteps, type Billing, type RoutineAudience, type StepKind } from '@/db/schema';
+import { canConfigure } from '@/lib/access';
 import { provisionItem } from '@/lib/routine-engine';
 import { getMe } from '@/lib/session';
 
@@ -24,9 +24,18 @@ async function admin() {
 
 export async function addService(input: { accountId: number; serviceId: number; ownerId: number | null; amountCents: number; billing: Billing; startOn: string }): Promise<Result & { projectId?: number; created?: number }> {
   const me = await getMe();
-  if (!(await canSeeAccount(me, input.accountId))) return { ok: false, error: 'Sem acesso a este cliente.' };
+  const [account] = await db.select().from(accounts).where(eq(accounts.id, input.accountId));
+  if (!account || (me.role !== 'diretoria' && account.ownerId !== me.id)) return { ok: false, error: 'Só a diretoria ou o dono da conta adiciona serviços ao contrato.' };
+  if (input.ownerId) {
+    const [person] = await db.select({ id: people.id }).from(people).where(and(eq(people.id, input.ownerId), eq(people.active, true)));
+    if (!person) return { ok: false, error: 'Escolha uma pessoa ativa para cuidar do serviço.' };
+  }
+  if (!Number.isFinite(input.amountCents) || input.amountCents < 0) return { ok: false, error: 'Valor inválido. Use só números, como 1.500,00.' };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.startOn)) return { ok: false, error: 'Escolha a data de início.' };
   const [contract] = await db.select().from(contracts).where(and(eq(contracts.accountId, input.accountId), eq(contracts.status, 'ativo'))).limit(1);
   if (!contract) return { ok: false, error: 'O cliente não tem contrato ativo.' };
+  const [dup] = await db.select({ id: contractItems.id }).from(contractItems).where(and(eq(contractItems.contractId, contract.id), eq(contractItems.serviceId, input.serviceId), isNull(contractItems.endOn))).limit(1);
+  if (dup) return { ok: false, error: 'Este serviço já está no contrato. Para mudar quem cuida, use o campo do próprio serviço.' };
   const [item] = await db.insert(contractItems).values({ contractId: contract.id, serviceId: input.serviceId, billing: input.billing, amountCents: input.amountCents, startOn: input.startOn, phase: 'onboarding' }).returning();
   const result = await provisionItem(db, item.id, me.id, input.ownerId);
   await db.insert(auditLog).values({ entityType: 'contrato', entityId: contract.id, field: 'servico_adicionado', after: input.serviceId as never, actorId: me.id });
@@ -38,10 +47,27 @@ export async function addService(input: { accountId: number; serviceId: number; 
 export async function setServiceOwner(projectId: number, ownerId: number): Promise<Result> {
   const me = await getMe();
   const [project] = await db.select().from(projects).where(eq(projects.id, projectId));
-  if (!project?.accountId || !(await canSeeAccount(me, project.accountId))) return { ok: false, error: 'Sem acesso.' };
-  const open = await db.select({ id: tasks.id }).from(tasks).innerJoin(statuses, eq(statuses.id, tasks.statusId)).where(and(eq(tasks.projectId, projectId), project.ownerId ? eq(tasks.assigneeId, project.ownerId) : isNull(tasks.assigneeId), sql`${statuses.category} not in ('concluido','cancelado')`));
+  if (!project?.accountId) return { ok: false, error: 'Sem acesso.' };
+  const [account] = await db.select().from(accounts).where(eq(accounts.id, project.accountId));
+  if (me.role !== 'diretoria' && account.ownerId !== me.id) return { ok: false, error: 'Só a diretoria ou o dono da conta troca quem cuida do serviço.' };
+  const [person] = await db.select({ id: people.id }).from(people).where(and(eq(people.id, ownerId), eq(people.active, true)));
+  if (!person) return { ok: false, error: 'Pessoa inválida.' };
+  // Tarefas abertas do serviço: as da rotina do gestor seguem o gestor do novo
+  // responsável; as demais (rotina do responsável e avulsas) vão para a pessoa.
+  const open = await db
+    .select({ id: tasks.id, assigneeId: tasks.assigneeId, audience: projectTemplates.audience })
+    .from(tasks)
+    .innerJoin(statuses, eq(statuses.id, tasks.statusId))
+    .leftJoin(templateSteps, eq(templateSteps.id, tasks.templateStepId))
+    .leftJoin(projectTemplates, eq(projectTemplates.id, templateSteps.templateId))
+    .where(and(eq(tasks.projectId, projectId), sql`${statuses.category} not in ('concluido','cancelado')`));
+  const [membership] = await db.select({ supervisorId: memberships.supervisorId }).from(memberships).where(eq(memberships.personId, ownerId)).limit(1);
+  const fromOwner = (t: (typeof open)[number]) => (project.ownerId ? t.assigneeId === project.ownerId : t.assigneeId === null);
+  const mine = open.filter((t) => t.audience !== 'gestor' && fromOwner(t)).map((t) => t.id);
+  const gestor = open.filter((t) => t.audience === 'gestor').map((t) => t.id);
   await db.update(projects).set({ ownerId }).where(eq(projects.id, projectId));
-  if (open.length) await db.update(tasks).set({ assigneeId: ownerId }).where(inArray(tasks.id, open.map((t) => t.id)));
+  if (mine.length) await db.update(tasks).set({ assigneeId: ownerId }).where(inArray(tasks.id, mine));
+  if (gestor.length && membership?.supervisorId) await db.update(tasks).set({ assigneeId: membership.supervisorId }).where(inArray(tasks.id, gestor));
   await db.insert(auditLog).values({ entityType: 'projeto', entityId: projectId, field: 'responsavel', before: project.ownerId as never, after: ownerId as never, actorId: me.id });
   revalidatePath('/', 'layout');
   return { ok: true };
@@ -118,6 +144,10 @@ export async function updateStep(stepId: number, patch: { title?: string; delayD
   await admin();
   if (patch.title !== undefined && !patch.title.trim()) return { ok: false, error: 'Dê um nome ao passo.' };
   if (patch.delayDays !== undefined && (patch.delayDays < 0 || patch.delayDays > 365)) return { ok: false, error: 'Prazo entre 0 e 365 dias.' };
+  if (patch.jumpToStepId) {
+    const both = await db.select({ templateId: templateSteps.templateId }).from(templateSteps).where(inArray(templateSteps.id, [stepId, patch.jumpToStepId]));
+    if (both.length !== 2 || both[0].templateId !== both[1].templateId) return { ok: false, error: 'O destino precisa ser um passo desta rotina.' };
+  }
   await db.update(templateSteps).set(patch).where(eq(templateSteps.id, stepId));
   revalidatePath('/ajustes', 'layout');
   return { ok: true };
@@ -138,7 +168,11 @@ export async function deleteStep(stepId: number): Promise<Result> {
   await admin();
   const [step] = await db.select().from(templateSteps).where(eq(templateSteps.id, stepId));
   if (!step) return { ok: true };
-  // Tarefas já criadas continuam; só perdem o vínculo com o passo.
+  const [open] = await db.select({ n: sql<number>`count(*)::int` }).from(tasks).innerJoin(statuses, eq(statuses.id, tasks.statusId)).where(and(eq(tasks.templateStepId, stepId), sql`${statuses.category} not in ('concluido','cancelado')`));
+  if (open.n) return { ok: false, error: `Este passo está em andamento em ${open.n === 1 ? '1 cliente' : `${open.n} clientes`}. Conclua ou cancele essas tarefas antes de apagar.` };
+  const [pointing] = await db.select({ title: templateSteps.title }).from(templateSteps).where(eq(templateSteps.jumpToStepId, stepId)).limit(1);
+  if (pointing) return { ok: false, error: `Outro passo aponta para este ("${pointing.title}"). Mude o destino dele antes de apagar.` };
+  // Tarefas já concluídas continuam; só perdem o vínculo com o passo.
   await db.update(tasks).set({ templateStepId: null }).where(eq(tasks.templateStepId, stepId));
   await db.update(templateSteps).set({ jumpToStepId: null }).where(eq(templateSteps.jumpToStepId, stepId));
   await db.delete(templateSteps).where(eq(templateSteps.id, stepId));

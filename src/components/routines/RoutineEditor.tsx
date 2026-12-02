@@ -104,8 +104,8 @@ export function RoutineEditor({ routine, steps, types, people }: { routine: { id
   }
 
   return (
-    <div className={cx('grid gap-6 lg:grid-cols-[minmax(0,1fr)_280px]', pending && 'opacity-80')}>
-      <div className="grid content-start">
+    <div className={cx('grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_280px]', pending && 'opacity-80')}>
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start">
         <div className="mb-1 flex flex-wrap items-center gap-2">
           <input
             defaultValue={routine.name}
@@ -134,7 +134,7 @@ export function RoutineEditor({ routine, steps, types, people }: { routine: { id
           const open = openId === st.id;
           const prev = i === 0 ? 'da assinatura' : 'do passo anterior';
           return (
-            <div key={st.id} className="grid">
+            <div key={st.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)]">
               <Connector>{st.kind === 'repetir' ? null : st.delayDays === 0 ? `no mesmo dia ${prev}` : `${st.delayDays} ${st.delayDays === 1 ? 'dia' : 'dias'} depois ${prev}`}</Connector>
               <section className={cx('rounded-card bg-surface shadow-surface', open && 'ring-2 ring-accent-mark', st.kind === 'decisao' && 'border-l-4 border-lilac', st.kind === 'repetir' && 'border-l-4 border-blue-mark')}>
                 <div className="flex items-center gap-3 px-4 py-3">
@@ -242,13 +242,13 @@ export function RoutineEditor({ routine, steps, types, people }: { routine: { id
         ) : null}
       </div>
 
-      <aside className="grid content-start gap-2 lg:sticky lg:top-24">
+      <aside className="grid min-w-0 content-start gap-2 lg:sticky lg:top-24">
         <h3 className="caps">Prévia se começasse hoje</h3>
         <ol className="grid gap-1 rounded-card bg-surface p-3 shadow-surface text-[12.5px]">
           {preview.length ? (
             preview.map((p) => (
               <li key={p.n} className="flex gap-2">
-                <span className="w-12 shrink-0 text-fg-3 tabular-nums">{shortDate(p.date)}</span>
+                <span className="w-[4.75rem] shrink-0 whitespace-nowrap text-fg-3 tabular-nums">{shortDate(p.date)}</span>
                 <span className={cx('min-w-0', p.kind === 'decisao' && 'text-lilac', p.kind === 'repetir' && 'text-fg-3')}>{p.title}</span>
               </li>
             ))

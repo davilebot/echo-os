@@ -2,7 +2,9 @@ import { asc, desc, eq, sql } from 'drizzle-orm';
 import Link from 'next/link';
 
 import { Icon, type IconName } from '@/components/icons';
-import { Badge, ButtonLink, PageHeader } from '@/components/ui';
+import { createPage } from '@/app/(app)/task-actions';
+import { Badge, Button, PageHeader } from '@/components/ui';
+import { visibleAccountIds } from '@/lib/access';
 import { db } from '@/db';
 import { environments, mentions, pages, people } from '@/db/schema';
 import { relativeTime } from '@/lib/format';
@@ -27,20 +29,21 @@ export default async function ConhecimentoPage() {
   const [envs, rows] = await Promise.all([
     db.select().from(environments).orderBy(asc(environments.id)),
     db
-      .select({ id: pages.id, title: pages.title, kind: pages.kind, status: pages.status, env: pages.environmentId, entityType: pages.entityType, updatedAt: pages.updatedAt, owner: people.name, links: sql<number>`(select count(*) from ${mentions} m where m.source_type = 'pagina' and m.source_id = ${pages.id})::int`, backlinks: sql<number>`(select count(*) from ${mentions} m where m.target_type = 'pagina' and m.target_id = ${pages.id})::int` })
+      .select({ id: pages.id, title: pages.title, kind: pages.kind, status: pages.status, env: pages.environmentId, entityType: pages.entityType, entityId: pages.entityId, updatedAt: pages.updatedAt, owner: people.name, links: sql<number>`(select count(*) from ${mentions} m where m.source_type = 'pagina' and m.source_id = ${pages.id})::int`, backlinks: sql<number>`(select count(*) from ${mentions} m where m.target_type = 'pagina' and m.target_id = ${pages.id})::int` })
       .from(pages)
       .leftJoin(people, eq(people.id, pages.ownerId))
       .orderBy(desc(pages.updatedAt)),
   ]);
+  const visible = await visibleAccountIds(me);
   const visibleEnvs = envs.filter((e) => e.kind !== 'pessoal' || e.ownerId === me.id);
   const groups = [
     ...visibleEnvs.map((e) => ({ key: `e${e.id}`, title: e.kind === 'pessoal' ? 'Pessoal' : e.name, list: rows.filter((r) => r.env === e.id) })),
-    { key: 'clientes', title: 'Presas a clientes', list: rows.filter((r) => r.entityType === 'conta') },
+    { key: 'clientes', title: 'Presas a clientes', list: rows.filter((r) => r.entityType === 'conta' && (visible === 'all' || visible.includes(r.entityId!))) },
   ].filter((g) => g.list.length);
 
   return (
     <>
-      <PageHeader title="Conhecimento" actions={<ButtonLink href="/paginas/nova" capsule>Nova página</ButtonLink>} />
+      <PageHeader title="Conhecimento" actions={<form action={async () => { 'use server'; await createPage(); }}><Button type="submit" capsule>Nova página</Button></form>} />
       <div className="mx-auto grid w-full max-w-[1104px] gap-6 px-4 pt-2 pb-32 md:px-10">
         {groups.map((g) => (
           <section key={g.key} className="grid gap-2">
@@ -57,7 +60,7 @@ export default async function ConhecimentoPage() {
                     <b className="text-[14.5px] leading-snug font-semibold">{p.title}</b>
                     <span className="mt-auto flex flex-wrap gap-x-3 text-[12px] text-fg-4">
                       <span>{relativeTime(p.updatedAt)}</span>
-                      {p.links ? <span>{p.links} ligações</span> : null}
+                      {p.links ? <span>{p.links} {p.links === 1 ? "ligação" : "ligações"}</span> : null}
                       {p.backlinks ? <span>{p.backlinks} citações</span> : null}
                     </span>
                   </Link>
