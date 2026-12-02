@@ -8,6 +8,7 @@ import { useToast } from '@/components/toast';
 import { Button } from '@/components/ui';
 import type { Billing } from '@/db/schema';
 import { todayISO } from '@/lib/format';
+import { parseMoney } from '@/lib/parse-money';
 
 const field = 'h-9 w-full rounded-ctl bg-sunken px-3 text-[13px] outline-none ring-1 ring-line ring-inset focus:ring-accent-mark';
 type Option = { id: number; name: string };
@@ -84,13 +85,4 @@ export function AddService({ accountId, ownerId, services, people }: { accountId
       </div>
     </form>
   );
-}
-
-/** Valor em reais no jeito brasileiro ("1.500,50", "1500", "1500.5") para centavos. NaN se não for número. */
-function parseMoney(raw: string): number {
-  const text = raw.replace(/[R$\s]/g, '');
-  if (!text) return 0;
-  const normal = text.includes(',') ? text.replace(/\./g, '').replace(',', '.') : /^\d{1,3}(\.\d{3})+$/.test(text) ? text.replace(/\./g, '') : text;
-  const value = Number(normal);
-  return Number.isFinite(value) ? Math.round(value * 100) : Number.NaN;
 }

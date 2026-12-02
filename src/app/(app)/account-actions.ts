@@ -1,14 +1,15 @@
 'use server';
 
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 
 import { db } from '@/db';
-import { accounts, auditLog, contractChanges, contracts, healthSignals, interactions, organizations, people, taxonomyValues } from '@/db/schema';
+import { accounts, auditLog, contractChanges, contractItems, contracts, healthSignals, interactions, organizations, people, services, taxonomyValues, type Billing } from '@/db/schema';
 import { canSeeAccount } from '@/lib/access';
 import { syncContractCharges } from '@/lib/finance';
 import { todayISO } from '@/lib/format';
+import { provisionItem } from '@/lib/routine-engine';
 import { getMe } from '@/lib/session';
 
 type Result = { ok: true } | { ok: false; error: string };
@@ -32,7 +33,11 @@ function contractError(c: ContractInput): string | null {
 
 const contractValues = (c: ContractInput) => ({ startOn: c.startOn, endOn: c.endOn || null, autoRenew: c.autoRenew, billingDay: c.billingDay, loyaltyMonths: c.loyaltyMonths, adjustIndex: c.adjustIndex, adjustMonth: c.adjustMonth, documentUrl: c.documentUrl.trim() || null });
 
-export async function createClient(input: { tradeName: string; cnpj: string; city: string; uf: string; segmentId: number | null; ownerId: number; contract: ContractInput }): Promise<Result & { id?: number }> {
+/** Uma linha do contrato: o serviço, quanto custa, como cobra e quem cuida. */
+export type ContractItemInput = { serviceId: number; amountCents: number; billing: Billing; ownerId: number | null };
+const BILLINGS: Billing[] = ['mensal', 'contratacao', 'volume', 'sessao'];
+
+export async function createClient(input: { tradeName: string; cnpj: string; city: string; uf: string; segmentId: number | null; ownerId: number; contract: ContractInput; items: ContractItemInput[] }): Promise<Result & { id?: number }> {
   const me = await getMe();
   if (me.role !== 'diretoria') return { ok: false, error: 'Por enquanto só a diretoria cadastra clientes.' };
   const tradeName = input.tradeName.trim();
@@ -43,6 +48,15 @@ export async function createClient(input: { tradeName: string; cnpj: string; cit
   if (bad) return { ok: false, error: bad };
   const [owner] = await db.select({ id: people.id }).from(people).where(and(eq(people.id, input.ownerId), eq(people.active, true)));
   if (!owner) return { ok: false, error: 'Escolha quem é o dono da conta.' };
+  if (!input.items.length) return { ok: false, error: 'Coloque pelo menos um serviço no contrato, com o valor.' };
+  const serviceIds = input.items.map((i) => i.serviceId);
+  if (new Set(serviceIds).size !== serviceIds.length) return { ok: false, error: 'O mesmo serviço apareceu duas vezes no contrato.' };
+  const known = await db.select({ id: services.id }).from(services).where(and(inArray(services.id, serviceIds), eq(services.active, true)));
+  if (known.length !== serviceIds.length) return { ok: false, error: 'Escolha o serviço de cada linha.' };
+  for (const item of input.items) {
+    if (!Number.isFinite(item.amountCents) || item.amountCents < 0) return { ok: false, error: 'Valor inválido. Use só números, como 1.500,00.' };
+    if (!BILLINGS.includes(item.billing)) return { ok: false, error: 'Escolha como cada serviço é cobrado.' };
+  }
   if (cnpj) {
     const [dup] = await db.select({ id: accounts.id }).from(organizations).leftJoin(accounts, eq(accounts.organizationId, organizations.id)).where(eq(organizations.cnpj, cnpj));
     if (dup) return { ok: false, error: dup.id ? 'Já existe um cliente com esse CNPJ.' : 'Essa empresa já existe na base (veio de uma entrega). Fale com o suporte para virar cliente.' };
@@ -53,10 +67,13 @@ export async function createClient(input: { tradeName: string; cnpj: string; cit
     const [account] = await tx.insert(accounts).values({ organizationId: org.id, ownerId: input.ownerId }).returning();
     const [contract] = await tx.insert(contracts).values({ accountId: account.id, title: `Contrato ${tradeName}`, signedOn: input.contract.startOn, ...contractValues(input.contract) }).returning();
     await tx.insert(auditLog).values({ entityType: 'contrato', entityId: contract.id, field: 'criado', after: tradeName as never, actorId: me.id });
-    return account.id;
+    const items = await tx.insert(contractItems).values(input.items.map((i) => ({ contractId: contract.id, serviceId: i.serviceId, billing: i.billing, amountCents: i.amountCents, startOn: input.contract.startOn, phase: 'onboarding' as const }))).returning({ id: contractItems.id });
+    return { accountId: account.id, itemIds: items.map((i) => i.id) };
   });
+  // Cada serviço do contrato cria o projeto e dispara as rotinas de quem cuida.
+  for (const [n, itemId] of id.itemIds.entries()) await provisionItem(db, itemId, me.id, input.items[n].ownerId ?? input.ownerId);
   revalidatePath('/', 'layout');
-  redirect(`/clientes/${id}?aba=servicos`);
+  redirect(`/clientes/${id.accountId}?aba=servicos`);
 }
 
 /** Registra uma conversa com o cliente. Conta como último contato. */

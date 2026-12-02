@@ -481,9 +481,30 @@ async function ServicesTab({ id, detail, money$, today, me }: { id: number; deta
               ) : c.status === 'pausado' ? 'Pausado: não gera cobrança nem conta na mensalidade enquanto estiver assim.' : null
             }
           >
+            <h3 className="mb-3 text-[13px] font-semibold">Serviços e valores</h3>
+            {c.items.length ? (
+              <ul className="grid gap-2 text-[13.5px]">
+                {c.items.map((i) => (
+                  <li key={i.id} className="flex flex-wrap items-baseline gap-x-4 gap-y-1 rounded-inner bg-sunken px-4 py-3">
+                    <b className="min-w-0 flex-1 font-medium">{i.service}</b>
+                    <span className="text-fg-3">desde {shortDate(i.startOn)}{i.endOn ? ` até ${shortDate(i.endOn)}` : ''}</span>
+                    {money$ ? <span className="tabular-nums">{money(i.amountCents)} <span className="text-fg-3">{BILLING_LABEL[i.billing]}</span></span> : null}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="rounded-inner bg-sunken px-4 py-3 text-[13.5px] text-fg-3">Nenhum serviço no contrato ainda. Sem serviço, o contrato não gera cobrança nem rotina.</p>
+            )}
+            {money$ ? (
+              <p className="mt-3 flex items-baseline justify-between gap-4 px-4 text-[13.5px]">
+                <span className="text-fg-3">Total por mês</span>
+                <b className="font-display text-[19px] font-semibold tabular-nums">{money(monthly)}</b>
+              </p>
+            ) : null}
+            {canEdit && c.status === 'ativo' ? <div className="mt-4"><AddService accountId={id} ownerId={detail.account.ownerId} services={catalog} people={people} /></div> : null}
+            <h3 className="mt-8 mb-1 text-[13px] font-semibold">Condições</h3>
             <div className="grid gap-x-10 md:grid-cols-2">
               <div>
-                {money$ ? <Prop icon="dinheiro" label="Mensalidade">{money(monthly)}</Prop> : null}
                 <Prop icon="calendario" label="Vigência">{shortDate(c.startOn)} até {c.endOn ? shortDate(c.endOn) : 'sem data'}</Prop>
                 <Prop icon="setas" label="Renovação">{c.autoRenew ? 'Automática' : 'Manual'}</Prop>
                 <Prop icon="relogio" label="Fidelidade">{c.loyaltyMonths ? `${c.loyaltyMonths} meses` : 'Sem fidelidade'}</Prop>
@@ -495,20 +516,6 @@ async function ServicesTab({ id, detail, money$, today, me }: { id: number; deta
                 {c.endOn && c.status === 'ativo' ? <Prop icon="aviso" label="Termina em">{plural(daysBetween(today, c.endOn), 'dia', 'dias')}</Prop> : null}
               </div>
             </div>
-            {c.items.length && money$ ? (
-              <>
-                <h3 className="mt-6 mb-3 text-[13px] font-semibold">Itens do contrato</h3>
-                <ul className="grid gap-2 text-[13.5px]">
-                  {c.items.map((i) => (
-                    <li key={i.id} className="flex flex-wrap items-baseline gap-x-4 gap-y-1 rounded-inner bg-sunken px-4 py-3">
-                      <b className="min-w-0 flex-1 font-medium">{i.service}</b>
-                      <span className="text-fg-3">desde {shortDate(i.startOn)}{i.endOn ? ` até ${shortDate(i.endOn)}` : ''}</span>
-                      <span className="tabular-nums">{money(i.amountCents)} <span className="text-fg-3">{BILLING_LABEL[i.billing]}</span></span>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            ) : null}
             {c.changes.length ? (
               <>
                 <h3 className="mt-6 mb-3 text-[13px] font-semibold">Histórico do contrato</h3>
@@ -527,7 +534,7 @@ async function ServicesTab({ id, detail, money$, today, me }: { id: number; deta
           </Card>
         );
       })}
-      <h2 className="mt-4 px-1 font-display text-[19px] font-semibold tracking-[-0.02em]">Serviços contratados</h2>
+      {items.length ? <h2 className="mt-4 px-1 font-display text-[19px] font-semibold tracking-[-0.02em]">Rotinas de cada serviço</h2> : null}
       {items.map((i) => {
         const pj = tracks.find((t) => t.project.contractItemId === i.id);
         return (
@@ -553,7 +560,6 @@ async function ServicesTab({ id, detail, money$, today, me }: { id: number; deta
           </section>
         );
       })}
-      <AddService accountId={id} ownerId={detail.account.ownerId} services={catalog} people={people} />
     </div>
   );
 }

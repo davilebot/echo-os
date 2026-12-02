@@ -4,11 +4,14 @@ import { useRouter } from 'next/navigation';
 import { useState, useTransition, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
-import { createClient, logInteraction, raiseSignal, resolveSignal, updateContract, type ContractInput } from '@/app/(app)/account-actions';
+import { createClient, logInteraction, raiseSignal, resolveSignal, updateContract, type ContractInput, type ContractItemInput } from '@/app/(app)/account-actions';
 import { cx } from '@/components/cx';
+import { Icon } from '@/components/icons';
 import { useToast } from '@/components/toast';
 import { Button } from '@/components/ui';
-import { todayISO } from '@/lib/format';
+import type { Billing } from '@/db/schema';
+import { money, todayISO } from '@/lib/format';
+import { parseMoney } from '@/lib/parse-money';
 
 type Option = { id: number; name: string };
 const field = 'h-10 w-full rounded-ctl bg-sunken px-3 text-[13.5px] outline-none ring-1 ring-line ring-inset focus:ring-accent-mark';
@@ -85,7 +88,56 @@ function SectionTitle({ children }: { children: ReactNode }) {
   return <h3 className="caps pt-2 sm:col-span-2">{children}</h3>;
 }
 
-export function NewClientButton({ people, segments, meId }: { people: Option[]; segments: Option[]; meId: number }) {
+type ServiceOption = Option & { billing: Billing };
+type Line = { key: number; serviceId: number; amount: string; billing: Billing; ownerId: string };
+const BILLING_OPTIONS: Array<[Billing, string]> = [['mensal', 'Por mês'], ['contratacao', 'Na contratação'], ['volume', 'Por volume'], ['sessao', 'Por sessão']];
+
+/** As linhas do contrato: cada serviço com o valor, a forma de cobrar e quem cuida. */
+function ServiceLines({ services, people, lines, setLines }: { services: ServiceOption[]; people: Option[]; lines: Line[]; setLines: (l: Line[]) => void }) {
+  const set = (key: number, patch: Partial<Line>) => setLines(lines.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+  const free = services.filter((sv) => !lines.some((l) => l.serviceId === sv.id));
+  const add = () => free[0] && setLines([...lines, { key: Date.now(), serviceId: free[0].id, amount: '', billing: free[0].billing, ownerId: '' }]);
+  const cents = (l: Line) => parseMoney(l.amount) || 0;
+  const monthly = lines.filter((l) => l.billing === 'mensal').reduce((sum, l) => sum + cents(l), 0);
+  const once = lines.filter((l) => l.billing === 'contratacao').reduce((sum, l) => sum + cents(l), 0);
+  return (
+    <div className="grid gap-3 sm:col-span-2">
+      <span className="text-[12.5px] text-fg-3">Serviços e valores</span>
+      {lines.map((l) => (
+        <div key={l.key} className="grid gap-3 rounded-inner bg-sunken p-4 sm:grid-cols-3">
+          <div className="flex items-center gap-2 sm:col-span-3">
+            <select aria-label="Serviço" value={l.serviceId} onChange={(e) => { const sv = services.find((x) => x.id === Number(e.target.value)); set(l.key, { serviceId: Number(e.target.value), billing: sv?.billing ?? l.billing }); }} className={cx(field, 'bg-surface font-medium')}>
+              {services.filter((sv) => sv.id === l.serviceId || free.includes(sv)).map((sv) => <option key={sv.id} value={sv.id}>{sv.name}</option>)}
+            </select>
+            <button type="button" aria-label="Tirar serviço" onClick={() => setLines(lines.filter((x) => x.key !== l.key))} className="grid size-10 shrink-0 cursor-pointer place-items-center rounded-ctl text-fg-4 hover:bg-hover hover:text-bad"><Icon name="fechar" className="size-3.5" /></button>
+          </div>
+          <Label text="Valor (R$)"><input aria-label="Valor" inputMode="decimal" placeholder="0,00" value={l.amount} onChange={(e) => set(l.key, { amount: e.target.value })} className={cx(field, 'bg-surface tabular-nums')} /></Label>
+          <Label text="Cobrança">
+            <select value={l.billing} onChange={(e) => set(l.key, { billing: e.target.value as Billing })} className={cx(field, 'bg-surface')}>
+              {BILLING_OPTIONS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+            </select>
+          </Label>
+          <Label text="Quem cuida">
+            <select value={l.ownerId} onChange={(e) => set(l.key, { ownerId: e.target.value })} className={cx(field, 'bg-surface')}>
+              <option value="">Dono da conta</option>
+              {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </Label>
+        </div>
+      ))}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        {free.length ? <Button variant="secondary" size="sm" onClick={add}>Adicionar serviço</Button> : <span />}
+        <span className="text-[13.5px] text-fg-3">
+          Total <b className="font-semibold text-fg tabular-nums">{money(monthly)}</b> por mês{once ? <>, mais <b className="font-semibold text-fg tabular-nums">{money(once)}</b> na contratação</> : null}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+export function NewClientButton({ people, segments, meId, services }: { people: Option[]; segments: Option[]; meId: number; services: ServiceOption[] }) {
+  const first = services[0];
+  const [lines, setLines] = useState<Line[]>(first ? [{ key: 1, serviceId: first.id, amount: '', billing: first.billing, ownerId: '' }] : []);
   const [open, setOpen] = useState(false);
   const [pending, start] = useTransition();
   const toast = useToast();
@@ -106,6 +158,7 @@ export function NewClientButton({ people, segments, meId }: { people: Option[]; 
                   segmentId: Number(form.get('segmentId')) || null,
                   ownerId: Number(form.get('ownerId')),
                   contract: readContract(form),
+                  items: lines.map((l): ContractItemInput => ({ serviceId: l.serviceId, amountCents: parseMoney(l.amount), billing: l.billing, ownerId: Number(l.ownerId) || null })),
                 });
                 if (r && !r.ok) toast(r.error);
               })
@@ -128,8 +181,9 @@ export function NewClientButton({ people, segments, meId }: { people: Option[]; 
               </select>
             </Label>
             <SectionTitle>Contrato</SectionTitle>
+            <ServiceLines services={services} people={people} lines={lines} setLines={setLines} />
             <ContractFields />
-            <p className="text-[12.5px] leading-relaxed text-fg-3 sm:col-span-2">Depois de salvar, você vai para o contrato do cliente para incluir os serviços com o valor de cada um. Os serviços disparam as rotinas e geram as cobranças no Financeiro.</p>
+            <p className="text-[12.5px] leading-relaxed text-fg-3 sm:col-span-2">Ao criar, cada serviço já abre o projeto e dispara a rotina de quem cuida. Os serviços mensais viram cobrança prevista no Financeiro, no dia de cobrança.</p>
             <div className="flex justify-end gap-2 sm:col-span-2">
               <Button variant="ghost" onClick={() => setOpen(false)}>Cancelar</Button>
               <Button type="submit" disabled={pending}>{pending ? 'Salvando…' : 'Criar cliente'}</Button>

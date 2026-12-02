@@ -9,7 +9,7 @@ import { and, asc, eq } from 'drizzle-orm';
 import { NewClientButton } from '@/components/clients/ClientForms';
 import { ClientsNav } from '@/components/clients/ClientsNav';
 import { db } from '@/db';
-import { people, taxonomyValues } from '@/db/schema';
+import { people, services, taxonomyValues } from '@/db/schema';
 import { HEALTH_TONE, STATUS_TONE } from '@/lib/tones';
 
 export const metadata = { title: 'Clientes' };
@@ -19,12 +19,13 @@ export default async function ClientesPage() {
   const me = await getMe();
   const accounts = await listAccounts(me);
   const money$ = canSeeMoney(me);
-  const [team, segments] = me.role === 'diretoria'
+  const [team, segments, catalog] = me.role === 'diretoria'
     ? await Promise.all([
         db.select({ id: people.id, name: people.name }).from(people).where(and(eq(people.active, true), eq(people.kind, 'humano'))).orderBy(asc(people.name)),
         db.select({ id: taxonomyValues.id, name: taxonomyValues.label }).from(taxonomyValues).where(and(eq(taxonomyValues.taxonomy, 'segmento'), eq(taxonomyValues.active, true))).orderBy(asc(taxonomyValues.position)),
+        db.select({ id: services.id, name: services.name, billing: services.billingDefault }).from(services).where(eq(services.active, true)).orderBy(asc(services.name)),
       ])
-    : [[], []];
+    : [[], [], []];
   return (
     <>
       <PageHeader
@@ -32,7 +33,7 @@ export default async function ClientesPage() {
         actions={
           <>
             <span className="text-[13px] text-fg-3">{accounts.length} na carteira{money$ ? ` · ${money(accounts.reduce((s, a) => s + a.mrrCents, 0))} por mês` : ''}</span>
-            {me.role === 'diretoria' ? <NewClientButton people={team} segments={segments} meId={me.id} /> : null}
+            {me.role === 'diretoria' ? <NewClientButton people={team} segments={segments} meId={me.id} services={catalog} /> : null}
           </>
         }
       />
