@@ -26,6 +26,8 @@ import {
   taskDependencies,
   taskTypes,
   tasks,
+  templateSteps,
+  projectTemplates,
   taxonomyValues,
   type Doc,
   type StatusCategory,
@@ -45,8 +47,9 @@ export type TaskDetail = {
   typeName: string;
   priorityId: number | null;
   assigneeId: number | null;
-  internalDue: string | null;
-  clientDue: string | null;
+  dueOn: string | null;
+  answer: 'sim' | 'nao' | null;
+  routine: { name: string; step: number; total: number; kind: 'passo' | 'decisao' | 'repetir'; question: string } | null;
   startOn: string | null;
   origin: string;
   project: { id: number; name: string };
@@ -76,8 +79,7 @@ const FIELD_LABEL: Record<string, string> = {
   status: 'mudou o status',
   assigneeId: 'mudou o responsável',
   priorityId: 'mudou a prioridade',
-  internalDue: 'mudou o prazo interno',
-  clientDue: 'mudou o prazo do cliente',
+  dueOn: 'mudou o prazo',
   startOn: 'mudou o início',
   title: 'renomeou a tarefa',
   criada: 'criou a tarefa',
@@ -86,6 +88,7 @@ const FIELD_LABEL: Record<string, string> = {
   checklist_feito: 'marcou no checklist',
   checklist_desfeito: 'desmarcou no checklist',
   liberada: 'liberou a tarefa (antecessora concluída)',
+  resposta: 'respondeu',
 };
 
 export async function getTaskDetail(taskId: number): Promise<TaskDetail | null> {
@@ -101,6 +104,11 @@ export async function getTaskDetail(taskId: number): Promise<TaskDetail | null> 
       service: services.shortName,
       accountId: accounts.id,
       accountName: org.tradeName,
+      stepKind: templateSteps.kind,
+      stepPosition: templateSteps.position,
+      stepTitle: templateSteps.title,
+      routineName: projectTemplates.name,
+      routineId: projectTemplates.id,
     })
     .from(tasks)
     .innerJoin(statuses, eq(statuses.id, tasks.statusId))
@@ -111,6 +119,8 @@ export async function getTaskDetail(taskId: number): Promise<TaskDetail | null> 
     .leftJoin(services, eq(services.id, contractItems.serviceId))
     .leftJoin(accounts, eq(accounts.id, projects.accountId))
     .leftJoin(org, eq(org.id, accounts.organizationId))
+    .leftJoin(templateSteps, eq(templateSteps.id, tasks.templateStepId))
+    .leftJoin(projectTemplates, eq(projectTemplates.id, templateSteps.templateId))
     .where(eq(tasks.id, taskId));
   if (!row) return null;
   const visible = await visibleProjectIds(me);
@@ -211,8 +221,9 @@ export async function getTaskDetail(taskId: number): Promise<TaskDetail | null> 
     typeName: row.typeName,
     priorityId: t.priorityId,
     assigneeId: t.assigneeId,
-    internalDue: t.internalDue,
-    clientDue: t.clientDue,
+    dueOn: t.dueOn,
+    answer: t.answer ?? null,
+    routine: row.routineId ? { name: row.routineName!, step: row.stepPosition! + 1, total: (await db.select({ n: sql<number>`count(*)::int` }).from(templateSteps).where(eq(templateSteps.templateId, row.routineId)))[0].n, kind: row.stepKind!, question: row.stepTitle! } : null,
     startOn: t.startOn,
     origin: t.origin,
     project: { id: t.projectId, name: row.projectName },

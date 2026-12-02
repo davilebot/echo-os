@@ -16,17 +16,21 @@ import type { Me } from '@/lib/session';
 import { cnpjLabel, daysBetween, longDate, money, plural, relativeTime, shortDate, todayISO } from '@/lib/format';
 import { getMe } from '@/lib/session';
 import { listTasks, taskOptions } from '@/lib/tasks';
+import { RoutineTrack } from '@/components/routines/RoutineTrack';
+import { db } from '@/db';
+import { projectTemplates, services as servicesTable } from '@/db/schema';
+import { routineTracks } from '@/lib/routine-engine';
+import { asc, sql } from 'drizzle-orm';
+import { AddService, OwnerSelect } from './ServiceControls';
 
 
 const TABS = [
   { key: 'visao', label: 'Visão geral' },
   { key: 'tarefas', label: 'Tarefas' },
+  { key: 'servicos', label: 'Serviços e contrato' },
   { key: 'entregas', label: 'Entregas' },
-  { key: 'contratos', label: 'Contratos' },
-  { key: 'contatos', label: 'Contatos' },
-  { key: 'interacoes', label: 'Interações' },
   { key: 'icp', label: 'ICP' },
-  { key: 'conexoes', label: 'Conexões' },
+  { key: 'historico', label: 'Histórico' },
 ] as const;
 type Tab = (typeof TABS)[number]['key'];
 
@@ -113,7 +117,7 @@ export default async function ClientePage({ params, searchParams }: { params: Pr
 
         <nav aria-label="Seções do cliente" className="-mx-4 flex gap-1 overflow-x-auto px-4 md:mx-0 md:px-0">
           {TABS.map((t) => {
-            const count = t.key === 'tarefas' ? summary.openTasks : t.key === 'entregas' ? detail.deliveries.length : t.key === 'contatos' ? detail.contacts.length : t.key === 'interacoes' ? detail.interactions.length : t.key === 'conexoes' ? detail.mentionedIn.length : null;
+            const count = t.key === 'tarefas' ? summary.openTasks : t.key === 'entregas' ? detail.deliveries.length : t.key === 'servicos' ? detail.projects.filter((p) => p.contractItemId).length : t.key === 'historico' ? detail.interactions.length + detail.mentionedIn.length : null;
             return (
               <Link
                 key={t.key}
@@ -178,78 +182,12 @@ export default async function ClientePage({ params, searchParams }: { params: Pr
           )
         ) : null}
 
-        {tab === 'contratos' ? (
-          <div className="grid gap-4">
-            {detail.contracts.map((c) => (
-              <Card key={c.id} title={c.title} actions={<Badge tone={c.status === 'ativo' ? 'green' : 'gray'} dot>{c.status === 'ativo' ? 'Ativo' : c.status}</Badge>}>
-                <div className="grid gap-x-10 md:grid-cols-2">
-                  <div>
-                    <Prop icon="calendario" label="Vigência">{shortDate(c.startOn)} a {shortDate(c.endOn)}</Prop>
-                    <Prop icon="relogio" label="Fidelidade">{c.loyaltyMonths ? `${c.loyaltyMonths} meses` : 'Sem fidelidade'}</Prop>
-                    <Prop icon="setas" label="Renovação">{c.autoRenew ? 'Automática' : 'Manual'}</Prop>
-                  </div>
-                  <div>
-                    <Prop icon="dinheiro" label="Reajuste">{c.adjustIndex ? `${c.adjustIndex.toUpperCase()}${c.adjustMonth ? `, mês ${c.adjustMonth}` : ''}` : 'Não definido'}</Prop>
-                    <Prop icon="calendario" label="Dia de cobrança">{c.billingDay ?? 'Não definido'}</Prop>
-                    {c.endOn && c.status === 'ativo' ? <Prop icon="aviso" label="Termina em">{plural(daysBetween(today, c.endOn), 'dia', 'dias')}</Prop> : null}
-                  </div>
-                </div>
-                <h3 className="mt-4 mb-2 text-[13px] font-semibold">Itens</h3>
-                <ul className="grid gap-1">
-                  {c.items.map((i) => (
-                    <li key={i.id} className="flex flex-wrap items-center gap-2 rounded-inner bg-sunken px-3 py-2 text-[13px]">
-                      <b className="font-medium">{i.service}</b>
-                      <Badge tone={i.phase === 'onboarding' ? 'blue' : 'gray'}>{i.phase}</Badge>
-                      {i.volume ? <span className="text-fg-3">{i.volume} por ciclo</span> : null}
-                      {money$ ? <span className="ml-auto tabular-nums">{money(i.amountCents)} <span className="text-fg-3">{BILLING_LABEL[i.billing]}</span></span> : null}
-                    </li>
-                  ))}
-                </ul>
-                {c.changes.length ? (
-                  <>
-                    <h3 className="mt-4 mb-2 text-[13px] font-semibold">Histórico</h3>
-                    <ul className="grid gap-1 text-[13px]">
-                      {c.changes.map((ch) => (
-                        <li key={ch.id} className="flex flex-wrap gap-2">
-                          <span className="w-20 text-fg-3 tabular-nums">{shortDate(ch.on)}</span>
-                          <b className="font-medium capitalize">{ch.kind}</b>
-                          {money$ && ch.before !== null ? <span className="tabular-nums">{money(ch.before)} para {money(ch.after)}</span> : null}
-                          {ch.note ? <span className="text-fg-3">{ch.note}</span> : null}
-                        </li>
-                      ))}
-                    </ul>
-                  </>
-                ) : null}
-              </Card>
-            ))}
-          </div>
+        {tab === 'servicos' ? (
+          <Suspense>
+            <ServicesTab id={id} detail={detail} money$={money$} today={today} />
+          </Suspense>
         ) : null}
 
-        {tab === 'contatos' ? (
-          <div className="grid gap-3 md:grid-cols-2">
-            {detail.contacts.map((c) => (
-              <Card key={c.id}>
-                <div className="flex items-start gap-3">
-                  <span className="grid size-10 shrink-0 place-items-center rounded-full bg-[#d8e3f0] text-[13px] font-semibold text-[#27415f]">{c.name.split(' ').map((p) => p[0]).slice(0, 2).join('')}</span>
-                  <div className="min-w-0">
-                    <p className="text-[14px] font-semibold">{c.name}</p>
-                    <p className="text-[12.5px] text-fg-3">{c.title}</p>
-                    <div className="mt-2 flex flex-wrap gap-1">
-                      {c.primary ? <Badge tone="brand">Principal</Badge> : null}
-                      {c.roles.map((r) => <Badge key={r}>{ROLE_LABEL[r] ?? r}</Badge>)}
-                    </div>
-                    <p className="mt-2 grid text-[12.5px] text-fg-2">
-                      {c.email ? <span>{c.email}</span> : null}
-                      {c.phone ? <span>{c.phone}</span> : null}
-                    </p>
-                  </div>
-                </div>
-              </Card>
-            ))}
-          </div>
-        ) : null}
-
-        {tab === 'interacoes' ? <Interactions items={detail.interactions} /> : null}
 
         {tab === 'icp' ? (
           detail.icp ? (
@@ -298,7 +236,18 @@ export default async function ClientePage({ params, searchParams }: { params: Pr
           )
         ) : null}
 
-        {tab === 'conexoes' ? <Connections detail={detail} /> : null}
+        {tab === 'historico' ? (
+          <div className="grid gap-6">
+            <section className="grid gap-3">
+              <h2 className="caps px-1">Interações</h2>
+              <Interactions items={detail.interactions} />
+            </section>
+            <section className="grid gap-3">
+              <h2 className="caps px-1">Conexões</h2>
+              <Connections detail={detail} />
+            </section>
+          </div>
+        ) : null}
       </div>
     </>
   );
@@ -395,21 +344,6 @@ async function Overview({ id, summary, detail, me }: { id: number; summary: Acco
           </Card>
         ) : null}
 
-        <Card title="Contexto da venda">
-          <dl className="grid gap-4 text-[13px] md:grid-cols-2">
-            {[
-              ['Dor', a.pain],
-              ['Objetivo', a.goal],
-              ['Expectativa', a.expectation],
-              ['Riscos', a.risks],
-            ].map(([label, value]) => (
-              <div key={label}>
-                <dt className="text-[12px] font-medium text-fg-3">{label}</dt>
-                <dd className="mt-0.5 text-pretty">{value ?? <span className="text-fg-4">Não preenchido</span>}</dd>
-              </div>
-            ))}
-          </dl>
-        </Card>
       </div>
 
       <aside className="grid content-start gap-5">
@@ -433,7 +367,7 @@ async function Overview({ id, summary, detail, me }: { id: number; summary: Acco
           </div>
         </Card>
 
-        <Card title="Projetos" padded={false}>
+        <Card title="Serviços" padded={false} actions={<Link href={`/clientes/${id}?aba=servicos`} className="text-[12.5px] text-fg-3 hover:text-fg">Rotinas</Link>}>
           <ul className="p-1.5">
             {detail.projects.map((p) => (
               <li key={p.id}>
@@ -441,7 +375,7 @@ async function Overview({ id, summary, detail, me }: { id: number; summary: Acco
                   <Icon name="espaco" className="size-4 text-fg-3" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[13.5px] font-medium">{p.name}</span>
-                    <span className="block text-[12px] text-fg-3">{p.space} · {p.open} abertas de {p.total}</span>
+                    <span className="block text-[12px] text-fg-3">{p.owner ?? 'Sem responsável'} · {p.open} abertas de {p.total}</span>
                   </span>
                 </Link>
               </li>
@@ -457,6 +391,7 @@ async function Overview({ id, summary, detail, me }: { id: number; summary: Acco
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[13px] font-medium">{c.name}</span>
                   <span className="block truncate text-[12px] text-fg-3">{c.roles.map((r) => ROLE_LABEL[r]).join(', ') || c.title}</span>
+                  {c.email || c.phone ? <span className="block truncate text-[12px] text-fg-4">{[c.email, c.phone].filter(Boolean).join(' · ')}</span> : null}
                 </span>
               </li>
             ))}
@@ -505,6 +440,77 @@ function Connections({ detail }: { detail: AccountDetail }) {
           ) : (
             <p className="px-6 py-5 text-[13px] text-fg-3">Nada por aqui ainda.</p>
           )}
+        </Card>
+      ))}
+    </div>
+  );
+}
+
+async function ServicesTab({ id, detail, money$, today }: { id: number; detail: AccountDetail; money$: boolean; today: string }) {
+  const [options, catalog] = await Promise.all([
+    taskOptions(),
+    db.select({ id: servicesTable.id, name: servicesTable.name, billing: servicesTable.billingDefault, routines: sql<number>`(select count(*) from ${projectTemplates} r where r.service_id = ${servicesTable.id})::int` }).from(servicesTable).where(sql`${servicesTable.active}`).orderBy(asc(servicesTable.name)),
+  ]);
+  const people = options.people;
+  const items = detail.contracts.flatMap((c) => c.items.map((i) => ({ ...i, contract: c })));
+  const tracks = await Promise.all(detail.projects.filter((p) => p.contractItemId).map(async (p) => ({ project: p, tracks: await routineTracks(db, p.id) })));
+  return (
+    <div className="grid gap-4">
+      {items.map((i) => {
+        const pj = tracks.find((t) => t.project.contractItemId === i.id);
+        return (
+          <section key={i.id} className="overflow-hidden rounded-card bg-surface shadow-surface">
+            <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line-soft px-5 py-3">
+              <b className="text-[14.5px] font-semibold">{i.service}</b>
+              <Badge tone={i.phase === 'onboarding' ? 'blue' : i.phase === 'ongoing' ? 'green' : 'gray'}>{i.phase === 'onboarding' ? 'Onboarding' : i.phase === 'ongoing' ? 'Operação' : i.phase}</Badge>
+              {money$ ? <span className="text-[13px] tabular-nums text-fg-2">{money(i.amountCents)} <span className="text-fg-3">{BILLING_LABEL[i.billing]}</span></span> : null}
+              {pj ? (
+                <span className="ml-auto flex items-center gap-1 text-[12.5px] text-fg-3">
+                  Quem cuida
+                  <OwnerSelect projectId={pj.project.id} ownerId={pj.project.ownerId} people={people} />
+                </span>
+              ) : null}
+            </header>
+            {pj && pj.tracks.length ? (
+              <div className={cx('grid gap-6 p-5', pj.tracks.length > 1 && 'lg:grid-cols-2')}>
+                {pj.tracks.map((t) => <RoutineTrack key={t.id} track={t} href={(taskId) => `/clientes/${id}?aba=servicos&tarefa=${taskId}`} />)}
+              </div>
+            ) : (
+              <p className="px-5 py-4 text-[13px] text-fg-3">Este serviço não tem rotina cadastrada.</p>
+            )}
+          </section>
+        );
+      })}
+      <AddService accountId={id} ownerId={detail.account.ownerId} services={catalog} people={people} />
+      {detail.contracts.map((c) => (
+        <Card key={c.id} title={`Contrato · ${c.title}`} actions={<Badge tone={c.status === 'ativo' ? 'green' : 'gray'} dot>{c.status === 'ativo' ? 'Ativo' : c.status}</Badge>}>
+          <div className="grid gap-x-10 md:grid-cols-2">
+            <div>
+              <Prop icon="calendario" label="Vigência">{shortDate(c.startOn)} a {shortDate(c.endOn)}</Prop>
+              <Prop icon="relogio" label="Fidelidade">{c.loyaltyMonths ? `${c.loyaltyMonths} meses` : 'Sem fidelidade'}</Prop>
+              <Prop icon="setas" label="Renovação">{c.autoRenew ? 'Automática' : 'Manual'}</Prop>
+            </div>
+            <div>
+              <Prop icon="dinheiro" label="Reajuste">{c.adjustIndex ? `${c.adjustIndex.toUpperCase()}${c.adjustMonth ? `, mês ${c.adjustMonth}` : ''}` : 'Não definido'}</Prop>
+              <Prop icon="calendario" label="Dia de cobrança">{c.billingDay ?? 'Não definido'}</Prop>
+              {c.endOn && c.status === 'ativo' ? <Prop icon="aviso" label="Termina em">{plural(daysBetween(today, c.endOn), 'dia', 'dias')}</Prop> : null}
+            </div>
+          </div>
+          {c.changes.length ? (
+            <>
+              <h3 className="mt-4 mb-2 text-[13px] font-semibold">Histórico do contrato</h3>
+              <ul className="grid gap-1 text-[13px]">
+                {c.changes.map((ch) => (
+                  <li key={ch.id} className="flex flex-wrap gap-2">
+                    <span className="w-20 text-fg-3 tabular-nums">{shortDate(ch.on)}</span>
+                    <b className="font-medium capitalize">{ch.kind}</b>
+                    {money$ && ch.before !== null ? <span className="tabular-nums">{money(ch.before)} para {money(ch.after)}</span> : null}
+                    {ch.note ? <span className="text-fg-3">{ch.note}</span> : null}
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
         </Card>
       ))}
     </div>

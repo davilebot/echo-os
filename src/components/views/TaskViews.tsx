@@ -278,15 +278,14 @@ function Table({ rows, options, showAccount, onOpen }: ViewProps) {
   );
   return (
     <div className="overflow-x-auto rounded-card bg-surface shadow-surface">
-      <table className="w-full min-w-[920px] border-separate border-spacing-0 text-[13px]">
+      <table className="w-full min-w-[760px] border-separate border-spacing-0 text-[13px]">
         <thead className="sticky top-0 bg-sunken">
           <tr>
             {th('title', 'Tarefa', 'pl-4 w-[34%]')}
             {showAccount ? th(null, 'Cliente') : null}
             {th('status', 'Status')}
             {th(null, 'Responsável')}
-            {th('due', 'Prazo interno')}
-            {th(null, 'Prazo do cliente')}
+            {th('due', 'Prazo')}
             {th('priority', 'Prioridade')}
             {th(null, 'Tipo')}
           </tr>
@@ -309,10 +308,7 @@ function Table({ rows, options, showAccount, onOpen }: ViewProps) {
                 <CellSelect label="Responsável" value={t.assigneeId} options={options.people} onChange={(v) => save(t.id, 'assigneeId', v)} />
               </td>
               <td className="border-t border-line-soft px-1">
-                <input type="date" aria-label="Prazo interno" defaultValue={t.internalDue ?? ''} onChange={(e) => save(t.id, 'internalDue', e.target.value || null)} className="h-8 rounded-[7px] bg-transparent px-2 text-[13px] tabular-nums hover:bg-fill-soft focus:bg-surface focus:ring-1 focus:ring-brand-600" />
-              </td>
-              <td className="border-t border-line-soft px-1">
-                <input type="date" aria-label="Prazo do cliente" defaultValue={t.clientDue ?? ''} onChange={(e) => save(t.id, 'clientDue', e.target.value || null)} className="h-8 rounded-[7px] bg-transparent px-2 text-[13px] tabular-nums hover:bg-fill-soft focus:bg-surface focus:ring-1 focus:ring-brand-600" />
+                <input type="date" aria-label="Prazo" defaultValue={t.dueOn ?? ''} onChange={(e) => save(t.id, 'dueOn', e.target.value || null)} className="h-8 rounded-[7px] bg-transparent px-2 text-[13px] tabular-nums hover:bg-fill-soft focus:bg-surface focus:ring-1 focus:ring-brand-600" />
               </td>
               <td className="border-t border-line-soft px-1">
                 <CellSelect label="Prioridade" value={options.priorities.find((p) => p.name === t.priority)?.id ?? null} options={options.priorities} onChange={(v) => save(t.id, 'priorityId', v)} />
@@ -374,7 +370,7 @@ function Calendar({ rows, onOpen }: ViewProps) {
     if (!task || task.due === due) return;
     startTransition(async () => {
       apply({ id: task.id, due });
-      const result = await updateTask(task.id, task.clientDue ? 'clientDue' : 'internalDue', due);
+      const result = await updateTask(task.id, 'dueOn', due);
       if (!result.ok) toast(result.error);
     });
   };

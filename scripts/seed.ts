@@ -2,18 +2,20 @@
  * Base de demonstração. Todos os nomes, CNPJs e valores são fictícios.
  * Recria tudo do zero: `npm run db:seed`.
  */
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import bcrypt from 'bcryptjs';
 
 import * as s from '../src/db/schema';
+import { advanceRoutine, provisionItem } from '../src/lib/routine-engine';
 
 const sql = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
 const db = drizzle(sql, { schema: s });
 
 const today = new Date();
 const iso = (d: Date) => d.toISOString().slice(0, 10);
-const day = (offset: number) => {
+const day = (offset: number): string => {
   const d = new Date(today);
   d.setDate(d.getDate() + offset);
   return iso(d);
@@ -137,9 +139,8 @@ async function main() {
           { schemeId: scheme.id, name: 'A fazer', category: 'a_fazer', position: 0 },
           { schemeId: scheme.id, name: 'Em andamento', category: 'em_andamento', position: 1 },
           { schemeId: scheme.id, name: 'Aguardando cliente', category: 'bloqueado', position: 2 },
-          { schemeId: scheme.id, name: 'Em revisão', category: 'em_andamento', position: 3 },
-          { schemeId: scheme.id, name: 'Concluída', category: 'concluido', position: 4 },
-          { schemeId: scheme.id, name: 'Cancelada', category: 'cancelado', position: 5 },
+          { schemeId: scheme.id, name: 'Concluída', category: 'concluido', position: 3 },
+          { schemeId: scheme.id, name: 'Cancelada', category: 'cancelado', position: 4 },
         ])
         .returning()
     ).map((row) => [row.name, row.id]),
@@ -162,13 +163,12 @@ async function main() {
       await db
         .insert(s.taskTypes)
         .values([
-          { name: 'Onboarding', icon: 'inicio', schemeId: scheme.id },
+          { name: 'Tarefa', icon: 'tarefa', schemeId: scheme.id },
           { name: 'Reunião', icon: 'reuniao', schemeId: scheme.id },
           { name: 'Entrega de lista', icon: 'envios', schemeId: scheme.id, requiresEvidence: true, deliveryTypeId: dtList.id },
-          { name: 'Feedback', icon: 'conversas', schemeId: scheme.id },
           { name: 'Sessão de treinamento', icon: 'pessoas', schemeId: scheme.id, deliveryTypeId: dtSession.id },
-          { name: 'Ajuste', icon: 'nota', schemeId: scheme.id },
-          { name: 'Tarefa interna', icon: 'tarefa', schemeId: scheme.id },
+          { name: 'Contato com o cliente', icon: 'conversas', schemeId: scheme.id },
+          { name: 'Decisão', icon: 'setas', schemeId: scheme.id },
         ])
         .returning()
     ).map((row) => [row.name, row.id]),
@@ -184,6 +184,9 @@ async function main() {
     ])
     .returning();
 
+  await db.update(s.services).set({ spaceId: spLeads.id }).where(eq(s.services.id, svLeads.id));
+  await db.update(s.services).set({ spaceId: spTrein.id }).where(eq(s.services.id, svTrein.id));
+
   /* Conhecimento: ambientes e páginas de processo */
   const [envEquipe, envOp, envDavi, envLuiz] = await db
     .insert(s.environments)
@@ -196,14 +199,7 @@ async function main() {
     .returning();
   void envDavi;
 
-  /* Modelos de projeto (o motor único: etapas e ligações em tabela) */
-  const [tplLeads, tplTrein] = await db
-    .insert(s.projectTemplates)
-    .values([
-      { serviceId: svLeads.id, name: 'Primeiro ciclo de Leads', isDefault: true },
-      { serviceId: svTrein.id, name: 'Primeira sessão de treinamento', isDefault: true },
-    ])
-    .returning();
+  /* Processo de kickoff (página que a rotina usa como instrução) */
   const [kickProc] = await db
     .insert(s.pages)
     .values({
@@ -220,26 +216,43 @@ async function main() {
       ),
     })
     .returning();
-  const steps = await db
-    .insert(s.templateSteps)
-    .values([
-      { templateId: tplLeads.id, taskTypeId: tt['Onboarding'], title: 'Alinhar o kickoff', trigger: 'assinatura', delayDays: 3, instructionsPageId: kickProc.id, checklist: [{ text: 'Conferir serviços e volume com o cliente', required: true }, { text: 'Identificar quem aprova o ICP', required: false }], x: 0, y: 0 },
-      { templateId: tplLeads.id, taskTypeId: tt['Onboarding'], title: 'Confirmar o perfil de cliente ideal', delayDays: 2, x: 0, y: 1 },
-      { templateId: tplLeads.id, taskTypeId: tt['Entrega de lista'], title: 'Disponibilizar a primeira lista', delayDays: 7, x: 0, y: 2 },
-      { templateId: tplLeads.id, taskTypeId: tt['Feedback'], title: 'Recolher feedback do primeiro ciclo', delayDays: 5, endsOnboarding: true, x: 0, y: 3 },
-      { templateId: tplTrein.id, taskTypeId: tt['Onboarding'], title: 'Preparar a pauta com o cliente', trigger: 'assinatura', delayDays: 2, x: 0, y: 0 },
-      { templateId: tplTrein.id, taskTypeId: tt['Sessão de treinamento'], title: 'Realizar a sessão de treinamento', delayDays: 5, endsOnboarding: true, assignee: 'pessoa', assigneeId: carla.id, x: 0, y: 1 },
-      { templateId: tplTrein.id, taskTypeId: tt['Tarefa interna'], title: 'Enviar o material da sessão', delayDays: 1, x: -1, y: 2 },
-      { templateId: tplTrein.id, taskTypeId: tt['Feedback'], title: 'Conferir a aplicação com o time do cliente', delayDays: 7, x: 1, y: 2 },
-    ])
-    .returning();
-  await db.insert(s.templateLinks).values([
-    { fromStepId: steps[0].id, toStepId: steps[1].id },
-    { fromStepId: steps[1].id, toStepId: steps[2].id },
-    { fromStepId: steps[2].id, toStepId: steps[3].id },
-    { fromStepId: steps[4].id, toStepId: steps[5].id },
-    { fromStepId: steps[5].id, toStepId: steps[6].id },
-    { fromStepId: steps[5].id, toStepId: steps[7].id },
+
+  /* Rotinas dos serviços: a do responsável e, quando faz sentido, a do gestor dele */
+  type StepIn = { kind?: s.StepKind; type?: string; title: string; delay: number; jump?: number; ends?: boolean; checklist?: Array<{ text: string; required: boolean }>; page?: number };
+  const routine = async (serviceId: number, audience: s.RoutineAudience, name: string, list: StepIn[]) => {
+    const [r] = await db.insert(s.projectTemplates).values({ serviceId, audience, name }).returning();
+    const rows = await db
+      .insert(s.templateSteps)
+      .values(list.map((st, position) => ({ templateId: r.id, position, kind: st.kind ?? 'passo', taskTypeId: st.kind === 'repetir' ? null : tt[st.kind === 'decisao' ? 'Decisão' : st.type ?? 'Tarefa'], title: st.title, delayDays: st.delay, endsOnboarding: st.ends ?? false, checklist: st.checklist ?? [], instructionsPageId: st.page ?? null })))
+      .returning();
+    for (const [i, st] of list.entries()) if (st.jump !== undefined) await db.update(s.templateSteps).set({ jumpToStepId: rows[st.jump].id }).where(eq(s.templateSteps.id, rows[i].id));
+    return r;
+  };
+  await routine(svLeads.id, 'responsavel', 'Ciclo de Leads', [
+    { type: 'Reunião', title: 'Fazer o kickoff com o cliente', delay: 3, page: kickProc.id, checklist: [{ text: 'Conferir serviços e volume com o cliente', required: true }, { text: 'Identificar quem aprova o ICP', required: false }, { text: 'Enviar convite da reunião', required: true }] },
+    { title: 'Montar o ICP e mandar para aprovação', delay: 2 },
+    { kind: 'decisao', title: 'O cliente aprovou o ICP?', delay: 2, jump: 1 },
+    { type: 'Entrega de lista', title: 'Entregar a lista do ciclo', delay: 7, checklist: [{ text: 'Conferir amostra de 20 empresas', required: true }, { text: 'Remover empresas da base de exclusão', required: true }] },
+    { type: 'Contato com o cliente', title: 'Perguntar se deu tudo certo com a lista', delay: 2 },
+    { type: 'Contato com o cliente', title: 'Recolher o feedback da lista', delay: 3, ends: true },
+    { kind: 'decisao', title: 'A lista precisa de ajuste?', delay: 1, jump: 8 },
+    { title: 'Ajustar a lista', delay: 3 },
+    { kind: 'repetir', title: 'Próximo ciclo', delay: 20, jump: 3 },
+  ]);
+  await routine(svLeads.id, 'gestor', 'Acompanhamento do gestor · Leads', [
+    { title: 'Conferir se o kickoff aconteceu', delay: 5 },
+    { title: 'Revisar a primeira entrega com o responsável', delay: 10 },
+    { kind: 'decisao', title: 'Precisa intervir na conta?', delay: 20, jump: 4 },
+    { type: 'Reunião', title: 'Conversar com o responsável sobre a conta', delay: 2 },
+    { kind: 'repetir', title: 'Próximo ciclo', delay: 10, jump: 2 },
+  ]);
+  await routine(svTrein.id, 'responsavel', 'Sessões de treinamento', [
+    { type: 'Reunião', title: 'Preparar a pauta com o cliente', delay: 2 },
+    { type: 'Sessão de treinamento', title: 'Realizar a sessão de treinamento', delay: 5, ends: true },
+    { title: 'Enviar o material da sessão', delay: 1 },
+    { type: 'Contato com o cliente', title: 'Perguntar se a sessão ajudou', delay: 2 },
+    { kind: 'decisao', title: 'Vai ter nova sessão?', delay: 3 },
+    { kind: 'repetir', title: 'Próxima sessão', delay: 7, jump: 0 },
   ]);
 
   /* Organizações: clientes e empresas entregues como lead */
@@ -277,8 +290,8 @@ async function main() {
   const [accH, accA] = await db
     .insert(s.accounts)
     .values([
-      { organizationId: orgHorizonte.id, ownerId: luiz.id, startOn: day(-6), kickoffOn: day(1), originId: origin['Indicação'], soldById: rafael.id, pain: 'Time comercial de três pessoas sem lista qualificada; vendem por indicação.', goal: 'Abrir 20 reuniões por mês com indústrias e empresas de software.', expectation: 'Primeira lista em até duas semanas após o kickoff.', risks: 'A sócia aprova tudo e tem pouca agenda.', driveUrl: 'https://drive.exemplo/horizonte' },
-      { organizationId: orgAurora.id, ownerId: luiz.id, startOn: day(-75), kickoffOn: day(-70), originId: origin['Outbound'], soldById: rafael.id, pain: 'Pipeline concentrado em poucos setores.', goal: 'Diversificar para logística e saúde.', expectation: 'Duas entregas por mês.', risks: 'Troca recente do head de vendas.' },
+      { organizationId: orgHorizonte.id, ownerId: luiz.id, originId: origin['Indicação'], soldById: rafael.id },
+      { organizationId: orgAurora.id, ownerId: luiz.id, originId: origin['Outbound'], soldById: rafael.id },
     ])
     .returning();
   await db.insert(s.accountContacts).values([
@@ -300,79 +313,74 @@ async function main() {
   const [itHLeads, itHTrein, itALeads] = await db
     .insert(s.contractItems)
     .values([
-      { contractId: ctH.id, serviceId: svLeads.id, billing: 'mensal', amountCents: 1_200_00, volumePerCycle: 100, startOn: day(-6), phase: 'onboarding', milestoneStepId: steps[3].id },
-      { contractId: ctH.id, serviceId: svTrein.id, billing: 'mensal', amountCents: 600_00, startOn: day(-6), phase: 'onboarding', milestoneStepId: steps[5].id },
-      { contractId: ctA.id, serviceId: svLeads.id, billing: 'mensal', amountCents: 3_000_00, volumePerCycle: 100, startOn: day(-75), phase: 'ongoing', milestoneStepId: steps[3].id },
+      { contractId: ctH.id, serviceId: svLeads.id, billing: 'mensal', amountCents: 1_200_00, volumePerCycle: 100, startOn: day(-6), phase: 'onboarding' },
+      { contractId: ctH.id, serviceId: svTrein.id, billing: 'mensal', amountCents: 600_00, startOn: day(-6), phase: 'onboarding' },
+      { contractId: ctA.id, serviceId: svLeads.id, billing: 'mensal', amountCents: 3_000_00, volumePerCycle: 100, startOn: day(-75), phase: 'ongoing' },
     ])
     .returning();
   await db.insert(s.contractChanges).values({ contractId: ctA.id, itemId: itALeads.id, kind: 'reajuste', effectiveOn: day(-15), beforeCents: 2_800_00, afterCents: 3_000_00, note: 'Reajuste combinado na renovação do escopo.', authorId: davi.id });
 
-  /* Projetos: um por item de contrato */
-  const [pjHLeads, pjHTrein, pjALeads] = await db
-    .insert(s.projects)
-    .values([
-      { spaceId: spLeads.id, name: 'Leads · Horizonte Estúdio', accountId: accH.id, contractItemId: itHLeads.id, templateId: tplLeads.id, templateVersion: 1, ownerId: luiz.id, startOn: day(-6) },
-      { spaceId: spTrein.id, name: 'Treinamento · Horizonte Estúdio', accountId: accH.id, contractItemId: itHTrein.id, templateId: tplTrein.id, templateVersion: 1, ownerId: luiz.id, startOn: day(-6) },
-      { spaceId: spLeads.id, name: 'Leads · Aurora Comercial', accountId: accA.id, contractItemId: itALeads.id, templateId: tplLeads.id, templateVersion: 1, ownerId: luiz.id, startOn: day(-75) },
-    ])
-    .returning();
+  /* Projetos e tarefas: nascem pelo mesmo motor das telas (o serviço entrou no contrato, a rotina começa) */
+  const pjHLeads = (await provisionItem(db, itHLeads.id, davi.id, luiz.id)).projectId;
+  // Treinamento da Horizonte com outra pessoa: o responsável é por serviço, não pela conta.
+  const pjHTrein = (await provisionItem(db, itHTrein.id, davi.id, carla.id)).projectId;
+  const pjALeads = (await provisionItem(db, itALeads.id, davi.id, luiz.id)).projectId;
   const [pjInterno] = await db.insert(s.projects).values({ spaceId: spInterno.id, name: 'Implantação do EchoOS', ownerId: davi.id, startOn: day(-10) }).returning();
 
-  /* Tarefas */
+  /** A próxima tarefa aberta de uma rotina do projeto. */
+  const nextOpen = async (projectId: number, audience: s.RoutineAudience) => {
+    const [row] = await db
+      .select({ id: s.tasks.id })
+      .from(s.tasks)
+      .innerJoin(s.statuses, eq(s.statuses.id, s.tasks.statusId))
+      .innerJoin(s.templateSteps, eq(s.templateSteps.id, s.tasks.templateStepId))
+      .innerJoin(s.projectTemplates, eq(s.projectTemplates.id, s.templateSteps.templateId))
+      .where(and(eq(s.tasks.projectId, projectId), eq(s.projectTemplates.audience, audience), inArray(s.statuses.category, ['a_fazer', 'em_andamento', 'bloqueado'])))
+      .orderBy(asc(s.tasks.id))
+      .limit(1);
+    return row.id;
+  };
+  /** Conclui como a tela concluiria, mas numa data do passado, para a história da conta. */
+  const finish = async (projectId: number, audience: s.RoutineAudience, when: number, answer?: 'sim' | 'nao') => {
+    const id = await nextOpen(projectId, audience);
+    const [t] = await db.update(s.tasks).set({ statusId: st['Concluída'], completedAt: at(when), completedById: luiz.id, answer: answer ?? null }).where(eq(s.tasks.id, id)).returning();
+    await db.update(s.checklistItems).set({ doneAt: at(when), doneById: t.assigneeId }).where(eq(s.checklistItems.taskId, id));
+    const next = await db.select().from(s.taskDependencies).where(eq(s.taskDependencies.beforeId, id));
+    for (const d of next) await db.update(s.tasks).set({ dueOn: day(when + d.lagDays), startOn: day(when) }).where(eq(s.tasks.id, d.afterId));
+    await advanceRoutine(db, id, davi.id, day(when));
+  };
+  // Aurora: dois ciclos rodados; no segundo o cliente não pediu ajuste.
+  for (const [when, answer] of [[-72], [-70], [-68, 'sim'], [-60], [-58], [-55], [-54, 'sim'], [-51], [-28], [-26], [-23], [-22, 'nao']] as Array<[number, ('sim' | 'nao')?]>) await finish(pjALeads, 'responsavel', when, answer);
+  for (const [when, answer] of [[-68], [-60], [-40, 'nao'], [-12, 'nao']] as Array<[number, ('sim' | 'nao')?]>) await finish(pjALeads, 'gestor', when, answer);
+
+  const kickoffId = await nextOpen(pjHLeads, 'responsavel');
+  await db.update(s.tasks).set({ statusId: st['Em andamento'], priorityId: pr['Alta'], description: doc(p('Combinar a data do kickoff, conferir o que foi contratado e descobrir quem aprova o ICP. Procedimento: ', { mention: `pagina:${kickProc.id}`, label: 'Processo de kickoff' }, '.')) }).where(eq(s.tasks.id, kickoffId));
+  await db.update(s.checklistItems).set({ doneAt: at(-1), doneById: luiz.id }).where(and(eq(s.checklistItems.taskId, kickoffId), eq(s.checklistItems.position, 0)));
+  await db.update(s.tasks).set({ priorityId: pr['Alta'] }).where(eq(s.tasks.id, await nextOpen(pjHTrein, 'responsavel')));
+  const auroraDeliveryId = await nextOpen(pjALeads, 'responsavel');
+  await db.update(s.tasks).set({ statusId: st['Em andamento'], priorityId: pr['Alta'], dueOn: day(1), title: 'Entregar a lista do ciclo · dezembro' }).where(eq(s.tasks.id, auroraDeliveryId));
+  await db.update(s.checklistItems).set({ doneAt: at(0, 9), doneById: luiz.id }).where(and(eq(s.checklistItems.taskId, auroraDeliveryId), eq(s.checklistItems.position, 0)));
+
+  // Fora da rotina: o que aparece no dia a dia.
   type T = typeof s.tasks.$inferInsert;
-  const task = (t: Partial<T> & Pick<T, 'projectId' | 'typeId' | 'title' | 'statusId'>): T => ({ priorityId: pr['Normal'], assigneeId: luiz.id, createdById: davi.id, origin: 'modelo', ...t });
-  const created = await db
+  const task = (t: Partial<T> & Pick<T, 'projectId' | 'typeId' | 'title' | 'statusId'>): T => ({ priorityId: pr['Normal'], assigneeId: luiz.id, createdById: luiz.id, origin: 'pessoa', ...t });
+  const [exclusion, renewal] = await db
     .insert(s.tasks)
     .values([
-      // Horizonte · Leads
-      task({ projectId: pjHLeads.id, typeId: tt['Onboarding'], title: 'Alinhar o kickoff', statusId: st['Em andamento'], priorityId: pr['Alta'], internalDue: day(-3), clientDue: day(-2), startOn: day(-6), templateStepId: steps[0].id, rank: 0, description: doc(p('Combinar a data do kickoff, conferir o que foi contratado e descobrir quem aprova o ICP. Procedimento: ', { mention: `pagina:${kickProc.id}`, label: 'Processo de kickoff' }, '.')) }),
-      task({ projectId: pjHLeads.id, typeId: tt['Onboarding'], title: 'Confirmar o perfil de cliente ideal', statusId: st['A fazer'], internalDue: day(3), clientDue: day(4), templateStepId: steps[1].id, rank: 1 }),
-      task({ projectId: pjHLeads.id, typeId: tt['Entrega de lista'], title: 'Disponibilizar a primeira lista', statusId: st['A fazer'], internalDue: day(10), clientDue: day(11), templateStepId: steps[2].id, rank: 2 }),
-      task({ projectId: pjHLeads.id, typeId: tt['Feedback'], title: 'Recolher feedback do primeiro ciclo', statusId: st['A fazer'], internalDue: day(15), clientDue: day(16), templateStepId: steps[3].id, rank: 3 }),
-      task({ projectId: pjHLeads.id, typeId: tt['Ajuste'], title: 'Pedir a base de exclusão atualizada', statusId: st['Aguardando cliente'], internalDue: day(-1), clientDue: day(0), origin: 'pessoa', createdById: luiz.id, rank: 4 }),
-      // Horizonte · Treinamento
-      task({ projectId: pjHTrein.id, typeId: tt['Onboarding'], title: 'Preparar a pauta com o cliente', statusId: st['A fazer'], priorityId: pr['Alta'], internalDue: day(-4), clientDue: day(-3), templateStepId: steps[4].id, rank: 0 }),
-      task({ projectId: pjHTrein.id, typeId: tt['Sessão de treinamento'], title: 'Realizar a sessão de treinamento', statusId: st['A fazer'], assigneeId: carla.id, internalDue: day(5), clientDue: day(6), templateStepId: steps[5].id, rank: 1 }),
-      task({ projectId: pjHTrein.id, typeId: tt['Tarefa interna'], title: 'Enviar o material da sessão', statusId: st['A fazer'], assigneeId: carla.id, internalDue: day(6), templateStepId: steps[6].id, rank: 2 }),
-      task({ projectId: pjHTrein.id, typeId: tt['Feedback'], title: 'Conferir a aplicação com o time do cliente', statusId: st['A fazer'], internalDue: day(12), templateStepId: steps[7].id, rank: 3 }),
-      // Aurora · Leads (operação rodando)
-      task({ projectId: pjALeads.id, typeId: tt['Onboarding'], title: 'Alinhar o kickoff', statusId: st['Concluída'], internalDue: day(-72), completedAt: at(-71), completedById: luiz.id, templateStepId: steps[0].id, rank: 0 }),
-      task({ projectId: pjALeads.id, typeId: tt['Feedback'], title: 'Recolher feedback do primeiro ciclo', statusId: st['Concluída'], internalDue: day(-50), completedAt: at(-49), completedById: luiz.id, templateStepId: steps[3].id, rank: 1 }),
-      task({ projectId: pjALeads.id, typeId: tt['Entrega de lista'], title: 'Entrega de leads · ciclo de dezembro', statusId: st['Em revisão'], priorityId: pr['Alta'], internalDue: day(0), clientDue: day(1), templateStepId: steps[2].id, occurrence: 3, rank: 2 }),
-      task({ projectId: pjALeads.id, typeId: tt['Reunião'], title: 'Reunião de renovação com o Henrique', statusId: st['A fazer'], priorityId: pr['Urgente'], assigneeId: davi.id, internalDue: day(2), clientDue: day(3), origin: 'pessoa', rank: 3 }),
-      // Interno
-      task({ projectId: pjInterno.id, typeId: tt['Tarefa interna'], title: 'Revisar os modelos de fluxo com o time', statusId: st['Em andamento'], assigneeId: davi.id, internalDue: day(4), origin: 'pessoa', rank: 0 }),
+      task({ projectId: pjHLeads, typeId: tt['Tarefa'], title: 'Pedir a base de exclusão atualizada', statusId: st['Aguardando cliente'], dueOn: day(0), rank: 50 }),
+      task({ projectId: pjALeads, typeId: tt['Reunião'], title: 'Reunião de renovação com o Henrique', statusId: st['A fazer'], priorityId: pr['Urgente'], assigneeId: davi.id, dueOn: day(2), rank: 50 }),
+      task({ projectId: pjInterno.id, typeId: tt['Tarefa'], title: 'Revisar as rotinas dos serviços com o time', statusId: st['Em andamento'], assigneeId: davi.id, createdById: davi.id, dueOn: day(4), rank: 0 }),
     ])
     .returning();
-  const byTitle = (title: string, project: number) => created.find((t) => t.title === title && t.projectId === project)!;
-  const kickoff = byTitle('Alinhar o kickoff', pjHLeads.id);
-  const icpTask = byTitle('Confirmar o perfil de cliente ideal', pjHLeads.id);
-  const listTask = byTitle('Disponibilizar a primeira lista', pjHLeads.id);
-  const feedbackTask = byTitle('Recolher feedback do primeiro ciclo', pjHLeads.id);
-  const exclusion = byTitle('Pedir a base de exclusão atualizada', pjHLeads.id);
-  const pauta = byTitle('Preparar a pauta com o cliente', pjHTrein.id);
-  const sessao = byTitle('Realizar a sessão de treinamento', pjHTrein.id);
-  const auroraDelivery = byTitle('Entrega de leads · ciclo de dezembro', pjALeads.id);
-
-  await db.insert(s.taskDependencies).values([
-    { beforeId: kickoff.id, afterId: icpTask.id, lagDays: 2 },
-    { beforeId: icpTask.id, afterId: listTask.id, lagDays: 7 },
-    { beforeId: listTask.id, afterId: feedbackTask.id, lagDays: 5 },
-    { beforeId: pauta.id, afterId: sessao.id, lagDays: 5 },
-  ]);
-  await db.insert(s.checklistItems).values([
-    { taskId: kickoff.id, text: 'Conferir serviços e volume com o cliente', required: true, position: 0, doneAt: at(-1), doneById: luiz.id },
-    { taskId: kickoff.id, text: 'Identificar quem aprova o ICP', required: false, position: 1 },
-    { taskId: kickoff.id, text: 'Enviar convite da reunião', required: true, position: 2 },
-    { taskId: auroraDelivery.id, text: 'Conferir amostra de 20 empresas', required: true, position: 0, doneAt: at(0, 9), doneById: luiz.id },
-    { taskId: auroraDelivery.id, text: 'Remover empresas da base de exclusão', required: true, position: 1 },
-  ]);
-  await db.insert(s.taskBlocks).values({ taskId: exclusion.id, reasonId: (await db.query.taxonomyValues.findFirst({ where: (t, { eq }) => eq(t.label, 'Aguardando dados do cliente') }))!.id, waitingOn: 'cliente', note: 'Bruno ficou de mandar a planilha atualizada.', openedById: luiz.id, openedAt: at(-2) });
+  const [kickoff] = await db.select().from(s.tasks).where(eq(s.tasks.id, kickoffId));
+  const [auroraDelivery] = await db.select().from(s.tasks).where(eq(s.tasks.id, auroraDeliveryId));
+  await db.insert(s.taskBlocks).values({ taskId: exclusion.id, reasonId: (await db.query.taxonomyValues.findFirst({ where: (t, { eq: e }) => e(t.label, 'Aguardando dados do cliente') }))!.id, waitingOn: 'cliente', note: 'Bruno ficou de mandar a planilha atualizada.', openedById: luiz.id, openedAt: at(-2) });
   await db.insert(s.comments).values([
     { entityType: 'tarefa', entityId: kickoff.id, authorId: luiz.id, body: 'Marina pediu para fazer quinta às 10h. Mandei o convite para ela e para o Bruno.', createdAt: at(-1, 15) },
     { entityType: 'tarefa', entityId: kickoff.id, authorId: davi.id, body: 'Boa. Leva o modelo de ata de kickoff e já sai com a data da primeira lista.', createdAt: at(-1, 16) },
     { entityType: 'tarefa', entityId: auroraDelivery.id, authorId: luiz.id, body: 'Segunda parcial pronta, falta a conferência interna.', createdAt: at(0, 9) },
   ]);
+  const created = await db.select().from(s.tasks);
 
   /* ICP estruturado da Horizonte */
   const [icpH] = await db.insert(s.icpVersions).values({ accountId: accH.id, number: 1, status: 'vigente', effectiveOn: day(-2), approvedByContactId: marina.id, approvedOn: day(-2), evidenceUrl: 'https://drive.exemplo/horizonte/aprovacao-icp.pdf', reason: 'Primeira versão, combinada na venda.', grayArea: 'Se a oferta B2B for secundária, encaminhar para revisão.', contactsPerCompany: 2, createdById: luiz.id }).returning();
@@ -428,7 +436,7 @@ async function main() {
         p('Leads com 100 empresas por ciclo e Treinamento mensal. A Marina decide e aprova o ICP; o Bruno opera.'),
         h(2, 'Combinados'),
         todo(['Agendar o kickoff para quinta', true], ['Pedir a base de exclusão atualizada ao Bruno', false], ['Levar rascunho do ICP para o kickoff', false]),
-        p('Seguir o ', { mention: `pagina:${kickProc.id}`, label: 'Processo de kickoff' }, ' e abrir a tarefa ', { mention: `tarefa:${kickoff.id}`, label: 'Alinhar o kickoff' }, '.'),
+        p('Seguir o ', { mention: `pagina:${kickProc.id}`, label: 'Processo de kickoff' }, ' e abrir a tarefa ', { mention: `tarefa:${kickoff.id}`, label: 'Fazer o kickoff com o cliente' }, '.'),
       ),
     })
     .returning();
@@ -459,6 +467,8 @@ async function main() {
       kind: 'nota',
       ownerId: luiz.id,
       content: doc(
+        h(2, 'Passagem do Comercial'),
+        ul('Dor: time comercial de três pessoas sem lista qualificada; vendem por indicação.', 'Objetivo: abrir 20 reuniões por mês com indústrias e empresas de software.', 'Expectativa: primeira lista em até duas semanas após o kickoff.', 'Risco: a sócia aprova tudo e tem pouca agenda.'),
         h(2, 'Onde a Horizonte quer chegar'),
         p('Sair da dependência de indicação. Começar por indústrias do Sul, onde a Marina já tem cases.'),
         h(2, 'Cuidados'),
@@ -512,19 +522,10 @@ async function main() {
   const [mensal] = await db.insert(s.ledgerEntries).values({ kind: 'receita', title: 'Mensalidade Leads · Aurora', categoryId: catServ.id, amountCents: 3_000_00, accrualMonth: day(-1).slice(0, 8) + '01', dueOn: day(3), accountId: accA.id, contractId: ctA.id, contractItemId: itALeads.id, origin: 'contrato', createdById: davi.id }).returning();
   await db.insert(s.settlements).values({ entryId: mensal.id, amountCents: 1_000_00, settledOn: day(-1), createdById: davi.id });
 
-  /* Visões salvas que vêm prontas */
-  await db.insert(s.savedViews).values([
-    { collection: 'tarefas', name: 'Quadro', kind: 'quadro', config: { groupBy: 'status' }, position: 0 },
-    { collection: 'tarefas', name: 'Lista por prazo', kind: 'lista', config: { sort: [{ field: 'prazo', dir: 'asc' }] }, position: 1 },
-    { collection: 'tarefas', name: 'Tabela', kind: 'tabela', config: { columns: ['status', 'responsavel', 'prazo', 'prazoCliente', 'prioridade', 'tipo', 'projeto'] }, position: 2 },
-    { collection: 'tarefas', name: 'Calendário', kind: 'calendario', config: {}, position: 3 },
-    { collection: 'tarefas', name: 'Linha do tempo', kind: 'linha_do_tempo', config: {}, position: 4 },
-  ]);
-
   await db.insert(s.notifications).values([
-    { personId: luiz.id, event: 'comentario', entityType: 'tarefa', entityId: kickoff.id, title: 'Davi comentou em Alinhar o kickoff', actorId: davi.id, createdAt: at(-1, 16) },
-    { personId: luiz.id, event: 'prazo', entityType: 'tarefa', entityId: auroraDelivery.id, title: 'Entrega de leads · ciclo de dezembro vence hoje', createdAt: at(0, 7) },
-    { personId: davi.id, event: 'atribuicao', entityType: 'tarefa', entityId: byTitle('Reunião de renovação com o Henrique', pjALeads.id).id, title: 'Luiz atribuiu a você Reunião de renovação com o Henrique', actorId: luiz.id, createdAt: at(-3, 17) },
+    { personId: luiz.id, event: 'comentario', entityType: 'tarefa', entityId: kickoff.id, title: 'Davi comentou em Fazer o kickoff com o cliente', actorId: davi.id, createdAt: at(-1, 16) },
+    { personId: luiz.id, event: 'prazo', entityType: 'tarefa', entityId: auroraDelivery.id, title: 'Entregar a lista do ciclo · dezembro vence amanhã', createdAt: at(0, 7) },
+    { personId: davi.id, event: 'atribuicao', entityType: 'tarefa', entityId: renewal.id, title: 'Luiz atribuiu a você Reunião de renovação com o Henrique', actorId: luiz.id, createdAt: at(-3, 17) },
   ]);
   await db.insert(s.favorites).values([{ personId: davi.id, entityType: 'conta', entityId: accH.id }, { personId: luiz.id, entityType: 'conta', entityId: accH.id }]);
 

@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Suspense } from 'react';
 
+import { cx } from '@/components/cx';
 import { Badge, PageHeader } from '@/components/ui';
 import { TaskViews } from '@/components/views/TaskViews';
 import { db } from '@/db';
@@ -11,6 +12,8 @@ import { visibleProjectIds } from '@/lib/access';
 import { shortDate } from '@/lib/format';
 import { getMe } from '@/lib/session';
 import { listTasks, taskOptions } from '@/lib/tasks';
+import { RoutineTrack } from '@/components/routines/RoutineTrack';
+import { routineTracks } from '@/lib/routine-engine';
 
 export default async function ProjetoPage({ params }: { params: Promise<{ id: string }> }) {
   const id = Number((await params).id);
@@ -19,7 +22,7 @@ export default async function ProjetoPage({ params }: { params: Promise<{ id: st
   if (!id || (visible !== 'all' && !visible.includes(id))) notFound();
   const [row] = await db.select({ p: projects, space: spaces.name, spaceId: spaces.id, owner: people.name }).from(projects).innerJoin(spaces, eq(spaces.id, projects.spaceId)).leftJoin(people, eq(people.id, projects.ownerId)).where(eq(projects.id, id));
   if (!row) notFound();
-  const [rows, options] = await Promise.all([listTasks(me, { projectId: id }), taskOptions()]);
+  const [rows, options, tracks] = await Promise.all([listTasks(me, { projectId: id }), taskOptions(), routineTracks(db, id)]);
   const open = rows.filter((r) => !r.done).length;
   return (
     <>
@@ -36,7 +39,12 @@ export default async function ProjetoPage({ params }: { params: Promise<{ id: st
           </span>
         }
       />
-      <div className="mx-auto w-full max-w-[1180px] px-4 pt-2 pb-32 md:px-10">
+      <div className="mx-auto grid w-full max-w-[1180px] grid-cols-[minmax(0,1fr)] gap-5 px-4 pt-2 pb-32 md:px-10">
+        {tracks.length ? (
+          <section className={cx('grid gap-6 rounded-card bg-surface p-5 shadow-surface', tracks.length > 1 && 'lg:grid-cols-2')}>
+            {tracks.map((t) => <RoutineTrack key={t.id} track={t} href={(taskId) => `/projetos/${id}?tarefa=${taskId}`} />)}
+          </section>
+        ) : null}
         <Suspense>
           <TaskViews rows={rows} options={options} showAccount={false} projectId={id} storageKey={`projeto:${id}`} />
         </Suspense>

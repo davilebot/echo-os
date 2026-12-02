@@ -49,8 +49,6 @@ export type AccountSummary = {
   lateTasks: number;
   lastContactDays: number | null;
   nextContractEnd: string | null;
-  kickoffOn: string | null;
-  startOn: string | null;
 };
 
 /**
@@ -75,8 +73,6 @@ export async function listAccounts(me: Me, only?: number[]): Promise<AccountSumm
       uf: organizations.uf,
       ownerId: accounts.ownerId,
       owner: people.name,
-      kickoffOn: accounts.kickoffOn,
-      startOn: accounts.startOn,
     })
     .from(accounts)
     .innerJoin(organizations, eq(organizations.id, accounts.organizationId))
@@ -98,8 +94,8 @@ export async function listAccounts(me: Me, only?: number[]): Promise<AccountSumm
       .select({
         accountId: projects.accountId,
         open: sql<number>`count(*) filter (where ${statuses.category} not in ('concluido','cancelado'))::int`,
-        late: sql<number>`count(*) filter (where ${statuses.category} not in ('concluido','cancelado') and coalesce(${tasks.clientDue}, ${tasks.internalDue}) < ${today})::int`,
-        lateTitle: sql<string | null>`min(${tasks.title}) filter (where ${statuses.category} not in ('concluido','cancelado') and coalesce(${tasks.clientDue}, ${tasks.internalDue}) < ${today})`,
+        late: sql<number>`count(*) filter (where ${statuses.category} not in ('concluido','cancelado') and ${tasks.dueOn} < ${today})::int`,
+        lateTitle: sql<string | null>`min(${tasks.title}) filter (where ${statuses.category} not in ('concluido','cancelado') and ${tasks.dueOn} < ${today})`,
       })
       .from(tasks)
       .innerJoin(projects, eq(projects.id, tasks.projectId))

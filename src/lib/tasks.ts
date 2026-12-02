@@ -45,8 +45,7 @@ export type TaskRow = {
   accountId: number | null;
   account: string | null;
   startOn: string | null;
-  internalDue: string | null;
-  clientDue: string | null;
+  dueOn: string | null;
   /** O prazo que vale para atraso: o combinado com o cliente, ou o interno. */
   due: string | null;
   lateDays: number;
@@ -94,8 +93,7 @@ export async function listTasks(me: Me, scope: TaskScope = {}): Promise<TaskRow[
       accountId: projects.accountId,
       account: org.tradeName,
       startOn: tasks.startOn,
-      internalDue: tasks.internalDue,
-      clientDue: tasks.clientDue,
+      dueOn: tasks.dueOn,
       rank: tasks.rank,
       parentId: tasks.parentId,
       checklistDone: sql<number>`(select count(*) from ${checklistItems} c where c.task_id = ${tasks.id} and c.done_at is not null)::int`,
@@ -120,7 +118,7 @@ export async function listTasks(me: Me, scope: TaskScope = {}): Promise<TaskRow[
   return rows.map(({ statusPos, ...row }) => {
     void statusPos;
     const done = row.category === 'concluido' || row.category === 'cancelado';
-    const due = row.clientDue ?? row.internalDue;
+    const due = row.dueOn;
     const lateDays = !done && due ? Math.max(0, daysBetween(due, today)) : 0;
     return { ...row, priorityRank: row.priorityRank ?? 1, due, lateDays, done };
   });

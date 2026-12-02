@@ -24,6 +24,7 @@ import {
 } from '@/db/schema';
 import { visibleProjectIds } from '@/lib/access';
 import { addDays, todayISO } from '@/lib/format';
+import { advanceRoutine } from '@/lib/routine-engine';
 import { getMe, type Me } from '@/lib/session';
 
 type Result = { ok: true } | { ok: false; error: string };
@@ -86,13 +87,19 @@ export async function moveTask(taskId: number, statusId: number, beforeTaskId: n
     })
     .where(eq(tasks.id, taskId));
   if (task.statusId !== statusId) await audit(me, 'tarefa', taskId, 'status', task.statusId, statusId);
-  if (status.category === 'concluido') await releaseSuccessors(me, taskId);
+  if (status.category === 'concluido') {
+    await releaseSuccessors(me, taskId);
+    // A rotina anda sozinha: cria o próximo passo (ou o próximo ciclo).
+    await advanceRoutine(db, taskId, me.id, todayISO());
+  }
   revalidatePath('/', 'layout');
   return { ok: true };
 }
 
 /** O que impede concluir: item obrigatório aberto ou bloqueio aberto. */
 async function completionBlocker(taskId: number): Promise<string | null> {
+  const [decision] = await db.select({ kind: templateSteps.kind, answer: tasks.answer }).from(tasks).innerJoin(templateSteps, eq(templateSteps.id, tasks.templateStepId)).where(eq(tasks.id, taskId));
+  if (decision?.kind === 'decisao' && !decision.answer) return 'Esta é uma decisão da rotina. Abra a tarefa e responda sim ou não.';
   const [open] = await db.select({ n: sql<number>`count(*)::int` }).from(checklistItems).where(and(eq(checklistItems.taskId, taskId), eq(checklistItems.required, true), isNull(checklistItems.doneAt)));
   if (open.n) return open.n === 1 ? 'Falta um item obrigatório do checklist.' : `Faltam ${open.n} itens obrigatórios do checklist.`;
   const [block] = await db.select({ id: taskBlocks.id }).from(taskBlocks).where(and(eq(taskBlocks.taskId, taskId), isNull(taskBlocks.resolvedAt)));
@@ -105,16 +112,16 @@ async function completionBlocker(taskId: number): Promise<string | null> {
  * conclusão real, com o atraso definido na dependência.
  */
 async function releaseSuccessors(me: Me, taskId: number) {
-  const next = await db.select({ id: tasks.id, lag: taskDependencies.lagDays, internalDue: tasks.internalDue, clientDue: tasks.clientDue }).from(taskDependencies).innerJoin(tasks, eq(tasks.id, taskDependencies.afterId)).where(eq(taskDependencies.beforeId, taskId));
+  const next = await db.select({ id: tasks.id, lag: taskDependencies.lagDays, dueOn: tasks.dueOn }).from(taskDependencies).innerJoin(tasks, eq(tasks.id, taskDependencies.afterId)).where(eq(taskDependencies.beforeId, taskId));
   const today = todayISO();
   for (const t of next) {
-    const internalDue = addDays(today, t.lag);
-    await db.update(tasks).set({ internalDue, clientDue: t.clientDue ? addDays(internalDue, 1) : null, startOn: today }).where(eq(tasks.id, t.id));
-    await audit(me, 'tarefa', t.id, 'liberada', t.internalDue, internalDue);
+    const dueOn = addDays(today, t.lag);
+    await db.update(tasks).set({ dueOn, startOn: today }).where(eq(tasks.id, t.id));
+    await audit(me, 'tarefa', t.id, 'liberada', t.dueOn, dueOn);
   }
 }
 
-const EDITABLE = ['title', 'statusId', 'assigneeId', 'priorityId', 'internalDue', 'clientDue', 'startOn'] as const;
+const EDITABLE = ['title', 'statusId', 'assigneeId', 'priorityId', 'dueOn', 'startOn'] as const;
 type Editable = (typeof EDITABLE)[number];
 
 export async function updateTask(taskId: number, field: Editable, value: string | number | null): Promise<Result> {
@@ -139,6 +146,16 @@ export async function saveTaskDescription(taskId: number, doc: Doc): Promise<Res
   await db.update(tasks).set({ description: doc }).where(eq(tasks.id, taskId));
   await syncMentions('tarefa', taskId, doc);
   return { ok: true };
+}
+
+/** Decisão da rotina: grava a resposta, conclui e a rotina segue pelo caminho certo. */
+export async function answerDecision(taskId: number, answer: 'sim' | 'nao'): Promise<Result> {
+  const me = await getMe();
+  const task = await guard(me, taskId);
+  if (task.answer) return { ok: false, error: 'Esta decisão já foi respondida.' };
+  await db.update(tasks).set({ answer }).where(eq(tasks.id, taskId));
+  await audit(me, 'tarefa', taskId, 'resposta', null, answer === 'sim' ? 'Sim' : 'Não');
+  return completeTask(taskId);
 }
 
 export async function startTask(taskId: number): Promise<Result> {
@@ -226,7 +243,7 @@ export async function createTask(input: { projectId: number; title: string; stat
   const typeId = input.typeId ?? (await db.query.taskTypes.findFirst({ where: (t, { eq: e }) => e(t.name, 'Tarefa interna') }))?.id ?? 1;
   const [row] = await db
     .insert(tasks)
-    .values({ projectId: input.projectId, title: input.title.trim(), statusId: input.statusId ?? first.id, typeId, assigneeId: project?.ownerId ?? me.id, internalDue: input.due ?? null, createdById: me.id, origin: 'pessoa', rank: -Date.now() % 100000 })
+    .values({ projectId: input.projectId, title: input.title.trim(), statusId: input.statusId ?? first.id, typeId, assigneeId: project?.ownerId ?? me.id, dueOn: input.due ?? null, createdById: me.id, origin: 'pessoa', rank: -Date.now() % 100000 })
     .returning({ id: tasks.id });
   await audit(me, 'tarefa', row.id, 'criada', null, input.title.trim());
   revalidatePath('/', 'layout');
@@ -259,4 +276,3 @@ export async function renamePage(pageId: number, title: string): Promise<Result>
   return { ok: true };
 }
 
-void templateSteps;

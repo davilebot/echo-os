@@ -61,7 +61,7 @@ export async function accountDetail(accountId: number) {
       .where(eq(contracts.accountId, accountId))
       .orderBy(desc(contractChanges.effectiveOn)),
     db
-      .select({ id: projects.id, name: projects.name, space: spaces.name, status: projects.status, owner: people.name, open: sql<number>`(select count(*) from tasks t join statuses s on s.id = t.status_id where t.project_id = ${projects.id} and s.category not in ('concluido','cancelado'))::int`, total: sql<number>`(select count(*) from tasks t where t.project_id = ${projects.id})::int` })
+      .select({ id: projects.id, name: projects.name, space: spaces.name, status: projects.status, owner: people.name, ownerId: projects.ownerId, contractItemId: projects.contractItemId, open: sql<number>`(select count(*) from tasks t join statuses s on s.id = t.status_id where t.project_id = ${projects.id} and s.category not in ('concluido','cancelado'))::int`, total: sql<number>`(select count(*) from tasks t where t.project_id = ${projects.id})::int` })
       .from(projects)
       .innerJoin(spaces, eq(spaces.id, projects.spaceId))
       .leftJoin(people, eq(people.id, projects.ownerId))

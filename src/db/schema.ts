@@ -159,18 +159,9 @@ export const accounts = pgTable('accounts', {
   id: serial('id').primaryKey(),
   organizationId: integer('organization_id').notNull().unique().references(() => organizations.id),
   ownerId: integer('owner_id').notNull().references(() => people.id),
-  startOn: date('start_on'),
-  kickoffOn: date('kickoff_on'),
   originId: integer('origin_id').references(() => taxonomyValues.id),
   soldById: integer('sold_by_id').references(() => people.id),
-  /** Passagem do Comercial: campos, não um bloco de texto. */
-  pain: text('pain'),
-  goal: text('goal'),
-  expectation: text('expectation'),
-  risks: text('risks'),
-  driveUrl: text('drive_url'),
-  exclusionUrl: text('exclusion_url'),
-  enrichmentUrl: text('enrichment_url'),
+  /* Passagem do Comercial, links e estratégia moram na página "Estratégia da conta". Início e kickoff vêm do contrato e da rotina. */
   archivedAt: timestamp('archived_at', { withTimezone: true }),
   createdAt: created(),
 });
@@ -244,7 +235,8 @@ export const services = pgTable('services', {
   departmentId: integer('department_id').references(() => departments.id),
   billingDefault: text('billing_default').$type<Billing>().notNull().default('mensal'),
   deliveryTypeId: integer('delivery_type_id').references(() => deliveryTypes.id),
-  templateId: integer('template_id'),
+  /** Onde os projetos deste serviço nascem. */
+  spaceId: integer('space_id'),
   active: boolean('active').notNull().default(true),
 });
 
@@ -349,36 +341,47 @@ export const taskTypes = pgTable('task_types', {
   deliveryTypeId: integer('delivery_type_id').references(() => deliveryTypes.id),
 });
 
-export const projectTemplates = pgTable('project_templates', {
-  id: serial('id').primaryKey(),
-  serviceId: integer('service_id').notNull().references(() => services.id),
-  name: text('name').notNull(),
-  version: integer('version').notNull().default(1),
-  isDefault: boolean('is_default').notNull().default(false),
-});
+export type RoutineAudience = 'responsavel' | 'gestor';
 
+/**
+ * Rotina de um serviço: a sequência de passos que a Echo segue com o cliente.
+ * No máximo duas por serviço: a de quem executa (responsável pelo serviço na
+ * conta) e a do gestor dessa pessoa (cobrar marcos, perguntas periódicas).
+ */
+export const projectTemplates = pgTable(
+  'project_templates',
+  {
+    id: serial('id').primaryKey(),
+    serviceId: integer('service_id').notNull().references(() => services.id, { onDelete: 'cascade' }),
+    audience: text('audience').$type<RoutineAudience>().notNull().default('responsavel'),
+    name: text('name').notNull(),
+  },
+  (t) => [uniqueIndex('routine_per_audience').on(t.serviceId, t.audience)],
+);
+
+export type StepKind = 'passo' | 'decisao' | 'repetir';
+
+/**
+ * Um passo da rotina, em ordem. Passo vira tarefa; decisão vira uma pergunta de
+ * sim ou não (sim segue, não pula para outro passo ou encerra); repetir volta
+ * para um passo anterior e abre o próximo ciclo. O prazo conta a partir da
+ * conclusão do passo anterior (o primeiro, da assinatura).
+ */
 export const templateSteps = pgTable('template_steps', {
   id: serial('id').primaryKey(),
   templateId: integer('template_id').notNull().references(() => projectTemplates.id, { onDelete: 'cascade' }),
-  taskTypeId: integer('task_type_id').notNull().references(() => taskTypes.id),
+  position: integer('position').notNull(),
+  kind: text('kind').$type<StepKind>().notNull().default('passo'),
+  taskTypeId: integer('task_type_id').references(() => taskTypes.id),
   title: text('title').notNull(),
   instructionsPageId: integer('instructions_page_id'),
   checklist: jsonb('checklist').$type<Array<{ text: string; required: boolean }>>().notNull().default([]),
-  assignee: text('assignee').$type<'titular' | 'supervisor' | 'pessoa'>().notNull().default('titular'),
+  assignee: text('assignee').$type<'titular' | 'pessoa'>().notNull().default('titular'),
   assigneeId: integer('assignee_id').references(() => people.id),
-  trigger: text('trigger').$type<'assinatura' | 'conclusao' | 'primeira_parcial' | 'data_fixa'>().notNull().default('conclusao'),
   delayDays: integer('delay_days').notNull().default(0),
-  recurrence: text('recurrence').$type<'nenhuma' | 'mensal' | 'dias'>().notNull().default('nenhuma'),
-  recurrenceDays: integer('recurrence_days'),
+  /** Decisão: para onde vai no "não" (vazio encerra). Repetir: para onde volta. */
+  jumpToStepId: integer('jump_to_step_id'),
   endsOnboarding: boolean('ends_onboarding').notNull().default(false),
-  x: integer('x').notNull().default(0),
-  y: integer('y').notNull().default(0),
-});
-
-export const templateLinks = pgTable('template_links', {
-  id: serial('id').primaryKey(),
-  fromStepId: integer('from_step_id').notNull().references(() => templateSteps.id, { onDelete: 'cascade' }),
-  toStepId: integer('to_step_id').notNull().references(() => templateSteps.id, { onDelete: 'cascade' }),
 });
 
 export const projects = pgTable('projects', {
@@ -387,9 +390,8 @@ export const projects = pgTable('projects', {
   name: text('name').notNull(),
   accountId: integer('account_id').references(() => accounts.id),
   contractItemId: integer('contract_item_id').references(() => contractItems.id),
-  templateId: integer('template_id').references(() => projectTemplates.id),
-  templateVersion: integer('template_version'),
   status: text('status').$type<'ativo' | 'pausado' | 'concluido' | 'arquivado'>().notNull().default('ativo'),
+  /** Responsável pelo serviço nesta conta. Pode não ser o dono da conta (ex.: treinamento com outra pessoa). */
   ownerId: integer('owner_id').references(() => people.id),
   startOn: date('start_on'),
   endOn: date('end_on'),
@@ -410,10 +412,11 @@ export const tasks = pgTable(
     statusId: integer('status_id').notNull().references(() => statuses.id),
     priorityId: integer('priority_id').references(() => priorities.id),
     assigneeId: integer('assignee_id').references(() => people.id),
-    internalDue: date('internal_due'),
-    clientDue: date('client_due'),
+    /** Um prazo só. A rotina calcula; a pessoa pode mudar. */
+    dueOn: date('due_on'),
     startOn: date('start_on'),
-    estimateMin: integer('estimate_min'),
+    /** Resposta de um passo de decisão. */
+    answer: text('answer').$type<'sim' | 'nao'>(),
     parentId: integer('parent_id'),
     templateStepId: integer('template_step_id').references(() => templateSteps.id),
     occurrence: integer('occurrence').notNull().default(1),
@@ -685,18 +688,6 @@ export const mentions = pgTable(
   (t) => [index('mentions_target').on(t.targetType, t.targetId), index('mentions_source').on(t.sourceType, t.sourceId)],
 );
 
-export const tags = pgTable('tags', {
-  id: serial('id').primaryKey(),
-  name: text('name').notNull().unique(),
-});
-
-export const taggings = pgTable('taggings', {
-  id: serial('id').primaryKey(),
-  tagId: integer('tag_id').notNull().references(() => tags.id, { onDelete: 'cascade' }),
-  entityType: text('entity_type').$type<EntityType>().notNull(),
-  entityId: integer('entity_id').notNull(),
-});
-
 export const skills = pgTable('skills', {
   id: serial('id').primaryKey(),
   pageId: integer('page_id').notNull().references(() => pages.id),
@@ -709,48 +700,6 @@ export const skills = pgTable('skills', {
 /* ============================================================================
    Camada transversal
    ========================================================================= */
-
-export const customFields = pgTable('custom_fields', {
-  id: serial('id').primaryKey(),
-  entity: text('entity').$type<'conta' | 'contrato' | 'tarefa' | 'entrega'>().notNull(),
-  /** Restringe a um tipo de tarefa ou de entrega, quando houver. */
-  scopeId: integer('scope_id'),
-  name: text('name').notNull(),
-  type: text('type').$type<'texto' | 'numero' | 'moeda' | 'data' | 'selecao' | 'multipla' | 'pessoa' | 'url' | 'caixa'>().notNull(),
-  options: jsonb('options').$type<string[]>().notNull().default([]),
-  position: integer('position').notNull().default(0),
-});
-
-/** Uma coluna por tipo, para filtro e soma funcionarem. */
-export const customValues = pgTable('custom_values', {
-  id: serial('id').primaryKey(),
-  fieldId: integer('field_id').notNull().references(() => customFields.id, { onDelete: 'cascade' }),
-  entityId: integer('entity_id').notNull(),
-  text: text('text'),
-  number: bigint('number', { mode: 'number' }),
-  date: date('date'),
-  bool: boolean('bool'),
-  options: text('options').array(),
-});
-
-export type ViewKind = 'tabela' | 'quadro' | 'lista' | 'calendario' | 'linha_do_tempo' | 'grafo';
-export type ViewConfig = {
-  filters?: Array<{ field: string; op: 'eq' | 'neq' | 'in' | 'empty' | 'late'; value?: unknown }>;
-  groupBy?: string;
-  sort?: Array<{ field: string; dir: 'asc' | 'desc' }>;
-  columns?: string[];
-};
-
-export const savedViews = pgTable('saved_views', {
-  id: serial('id').primaryKey(),
-  collection: text('collection').$type<'tarefas' | 'contas' | 'contratos' | 'entregas' | 'lancamentos' | 'paginas'>().notNull(),
-  name: text('name').notNull(),
-  kind: text('kind').$type<ViewKind>().notNull(),
-  config: jsonb('config').$type<ViewConfig>().notNull().default({}),
-  ownerId: integer('owner_id').references(() => people.id),
-  shared: boolean('shared').notNull().default(true),
-  position: integer('position').notNull().default(0),
-});
 
 export const auditLog = pgTable(
   'audit_log',

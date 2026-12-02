@@ -5,7 +5,7 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useState, useTransition, type ReactNode } from 'react';
 
 import { getTaskDetail, type TaskDetail } from '@/app/(app)/task-detail';
-import { addCheck, addComment, blockTask, completeTask, resolveBlock, saveTaskDescription, startTask, toggleCheck, updateTask } from '@/app/(app)/task-actions';
+import { addCheck, addComment, answerDecision, blockTask, completeTask, resolveBlock, saveTaskDescription, startTask, toggleCheck, updateTask } from '@/app/(app)/task-actions';
 import { cx } from '@/components/cx';
 import { BlockEditor } from '@/components/editor/BlockEditor';
 import { Icon } from '@/components/icons';
@@ -104,7 +104,7 @@ export function TaskPanel() {
 
   const done = task ? task.category === 'concluido' || task.category === 'cancelado' : false;
   const required = task?.checklist.filter((c) => c.required && !c.done).length ?? 0;
-  const due = task ? dueLabel(task.clientDue ?? task.internalDue, done) : null;
+  const due = task ? dueLabel(task.dueOn, done) : null;
 
   return (
     <>
@@ -152,7 +152,7 @@ export function TaskPanel() {
                 <Badge tone="gray">{task.typeName}</Badge>
                 {task.block ? <Badge tone="lilac" dot>Bloqueada</Badge> : null}
                 {due && due.tone !== 'gray' ? <Badge tone={due.tone}>{due.text}</Badge> : null}
-                {task.origin === 'modelo' ? <span className="text-[12px] text-fg-4">Criada pelo modelo do serviço</span> : null}
+                {task.routine ? <span className="text-[12px] text-fg-4">Passo {task.routine.step} de {task.routine.total} da rotina {task.routine.name}</span> : null}
               </div>
               <input
                 defaultValue={task.title}
@@ -168,7 +168,12 @@ export function TaskPanel() {
               {task.block ? (
                 <Button capsule onClick={() => run(() => resolveBlock(task.block!.id), 'Bloqueio resolvido')}>Resolver bloqueio</Button>
               ) : done ? (
-                <Badge tone="green" dot>Concluída</Badge>
+                <Badge tone="green" dot>{task.answer ? `Respondida: ${task.answer === 'sim' ? 'Sim' : 'Não'}` : 'Concluída'}</Badge>
+              ) : task.routine?.kind === 'decisao' ? (
+                <>
+                  <Button capsule onClick={() => run(() => answerDecision(task.id, 'sim'), 'Resposta registrada. A rotina seguiu.')}>Sim</Button>
+                  <Button variant="secondary" onClick={() => run(() => answerDecision(task.id, 'nao'), 'Resposta registrada. A rotina seguiu.')}>Não</Button>
+                </>
               ) : task.category === 'a_fazer' ? (
                 <Button capsule onClick={() => run(() => startTask(task.id))}>Iniciar</Button>
               ) : (
@@ -176,7 +181,7 @@ export function TaskPanel() {
                   Concluir
                 </Button>
               )}
-              {!task.block && !done ? (
+              {!task.block && !done && task.routine?.kind !== 'decisao' ? (
                 <Button variant="secondary" onClick={() => setBlocking((v) => !v)}>
                   <Icon name="bloqueio" className="size-4" /> Bloquear
                 </Button>
@@ -230,11 +235,8 @@ export function TaskPanel() {
                   {task.options.people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                 </select>
               </Prop>
-              <Prop label="Prazo interno">
-                <input type="date" aria-label="Prazo interno" defaultValue={task.internalDue ?? ''} onChange={(e) => run(() => updateTask(task.id, 'internalDue', e.target.value || null))} className={quiet} />
-              </Prop>
-              <Prop label="Prazo do cliente">
-                <input type="date" aria-label="Prazo do cliente" defaultValue={task.clientDue ?? ''} onChange={(e) => run(() => updateTask(task.id, 'clientDue', e.target.value || null))} className={quiet} />
+              <Prop label="Prazo">
+                <input type="date" aria-label="Prazo" defaultValue={task.dueOn ?? ''} onChange={(e) => run(() => updateTask(task.id, 'dueOn', e.target.value || null))} className={quiet} />
               </Prop>
               <Prop label="Prioridade">
                 <select aria-label="Prioridade" value={task.priorityId ?? ''} onChange={(e) => run(() => updateTask(task.id, 'priorityId', e.target.value ? Number(e.target.value) : null))} className={quiet}>
@@ -247,9 +249,6 @@ export function TaskPanel() {
                   <Link href={`/clientes/${task.account.id}`} className="mention">@{task.account.name}</Link>
                 </Prop>
               ) : null}
-              <Prop label="Projeto">
-                <Link href={`/projetos/${task.project.id}`} className="px-2 hover:underline">{task.project.name}</Link>
-              </Prop>
             </div>
 
             <section className="grid gap-2 border-t border-line-soft pt-5">
