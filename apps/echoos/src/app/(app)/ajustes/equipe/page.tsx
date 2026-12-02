@@ -1,0 +1,102 @@
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import Link from 'next/link';
+import { notFound } from 'next/navigation';
+
+import { Badge, Card, PageHeader } from '@/components/ui';
+import { db } from '@/db';
+import { departments, memberships, people, roles } from '@/db/schema';
+import { canConfigure } from '@/lib/access';
+import { getMe } from '@/lib/session';
+
+import { PeopleTable, Teams, type PersonRow } from './Equipe';
+
+export const metadata = { title: 'Equipe e organograma' };
+
+const initials = (name: string) => name.split(' ').filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+
+/**
+ * Organograma: quem é de qual time e quem é gestor de quem. O gestor é quem
+ * recebe a rotina do gestor nos serviços que a pessoa cuida.
+ */
+export default async function EquipePage() {
+  const me = await getMe();
+  if (!canConfigure(me)) notFound();
+  const [rows, teams, roleList] = await Promise.all([
+    db
+      .select({
+        id: people.id,
+        name: people.name,
+        roleId: people.roleId,
+        role: roles.name,
+        departmentId: memberships.departmentId,
+        team: departments.name,
+        title: memberships.title,
+        supervisorId: memberships.supervisorId,
+        services: sql<number>`(select count(*) from projects p where p.owner_id = ${people.id} and p.contract_item_id is not null and p.status = 'ativo')::int`,
+      })
+      .from(people)
+      .innerJoin(roles, eq(roles.id, people.roleId))
+      .leftJoin(memberships, and(eq(memberships.personId, people.id), isNull(memberships.endOn)))
+      .leftJoin(departments, eq(departments.id, memberships.departmentId))
+      .where(and(eq(people.active, true), eq(people.kind, 'humano')))
+      .orderBy(asc(people.name)),
+    db.select().from(departments).orderBy(asc(departments.name)),
+    db.select({ id: roles.id, name: roles.name }).from(roles).orderBy(asc(roles.id)),
+  ]);
+  const list: PersonRow[] = rows;
+  const ids = new Set(list.map((p) => p.id));
+  const kids = (id: number | null) => list.filter((p) => (id === null ? !p.supervisorId || !ids.has(p.supervisorId) : p.supervisorId === id));
+
+  function Node({ p, depth }: { p: PersonRow; depth: number }) {
+    const below = depth < 12 ? kids(p.id) : [];
+    return (
+      <li>
+        <div className="grid w-[200px] justify-items-center gap-1.5 rounded-card bg-surface px-4 py-4 text-center shadow-surface">
+          <span className="grid size-10 place-items-center rounded-full bg-accent-soft text-[13px] font-semibold text-accent">{initials(p.name)}</span>
+          <b className="text-[14px] leading-tight font-semibold">{p.name}</b>
+          <span className="text-[12px] leading-snug text-fg-3">{p.title ?? 'Sem cargo'}</span>
+          <span className="flex flex-wrap justify-center gap-1">
+            <Badge tone={p.team ? 'blue' : 'amber'}>{p.team ?? 'Sem time'}</Badge>
+            {p.services ? <Badge>{p.services} {p.services === 1 ? 'serviço' : 'serviços'}</Badge> : null}
+          </span>
+        </div>
+        {below.length ? <ul>{below.map((c) => <Node key={c.id} p={c} depth={depth + 1} />)}</ul> : null}
+      </li>
+    );
+  }
+
+  return (
+    <>
+      <PageHeader eyebrow={<Link href="/ajustes" className="hover:underline">Ajustes</Link>} title="Equipe e organograma" />
+      <div className="mx-auto grid w-full max-w-[1180px] grid-cols-[minmax(0,1fr)] gap-10 px-5 pt-4 pb-36 md:px-12">
+        <p className="max-w-[720px] px-1 text-[14px] leading-relaxed text-fg-2">
+          Aqui você define o time de cada pessoa e quem é gestor de quem. Isso decide para quem vão as rotinas: a rotina do responsável vai para quem cuida do serviço, e a rotina do gestor vai para o gestor dessa pessoa. Trocou o gestor, as tarefas abertas do gestor passam junto.
+        </p>
+
+        <section className="grid gap-4">
+          <h2 className="px-1 font-display text-[19px] font-semibold tracking-[-0.02em]">Organograma</h2>
+          <Card padded={false}>
+            <div className="canvas-dots overflow-x-auto rounded-card px-6 py-10">
+              <div className="org-tree mx-auto w-max min-w-full">
+                <ul>{kids(null).map((p) => <Node key={p.id} p={p} depth={0} />)}</ul>
+              </div>
+            </div>
+          </Card>
+        </section>
+
+        <section className="grid gap-4">
+          <div className="px-1">
+            <h2 className="font-display text-[19px] font-semibold tracking-[-0.02em]">Pessoas</h2>
+            <p className="mt-1 text-[13px] text-fg-3">O papel define o que a pessoa enxerga no sistema. Time, cargo e gestor montam o organograma.</p>
+          </div>
+          <PeopleTable people={list} teams={teams.map((t) => ({ id: t.id, name: t.name }))} roles={roleList} meId={me.id} />
+        </section>
+
+        <section className="grid gap-4">
+          <h2 className="px-1 font-display text-[19px] font-semibold tracking-[-0.02em]">Times</h2>
+          <Teams teams={teams.map((t) => ({ id: t.id, name: t.name, leadId: t.leadId, members: list.filter((p) => p.departmentId === t.id).map((p) => p.name) }))} people={list.map((p) => ({ id: p.id, name: p.name }))} />
+        </section>
+      </div>
+    </>
+  );
+}

@@ -1,0 +1,77 @@
+/** Formatação compartilhada (servidor e cliente). Fuso de São Paulo. */
+
+export const TZ = 'America/Sao_Paulo';
+
+export function todayISO(): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date());
+}
+
+export function daysBetween(fromISO: string, toISO: string): number {
+  return Math.round((Date.parse(`${toISO}T12:00:00Z`) - Date.parse(`${fromISO}T12:00:00Z`)) / 86_400_000);
+}
+
+export function addDays(iso: string, n: number): string {
+  const d = new Date(`${iso}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+
+/** "3 dez" ou "3 dez 2025" se for de outro ano. */
+export function shortDate(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
+  const sameYear = y === Number(todayISO().slice(0, 4));
+  return `${d} ${MONTHS[m - 1]}${sameYear ? '' : ` ${y}`}`;
+}
+
+export function longDate(iso: string): string {
+  return new Intl.DateTimeFormat('pt-BR', { timeZone: TZ, weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(`${iso.slice(0, 10)}T12:00:00Z`));
+}
+
+/** Prazo relativo: "hoje", "amanhã", "em 3 dias", "atrasada há 2 dias". */
+export function dueLabel(iso: string | null, done = false): { text: string; tone: 'gray' | 'amber' | 'red' } {
+  if (!iso) return { text: 'Sem prazo', tone: 'gray' };
+  const diff = daysBetween(todayISO(), iso);
+  if (done) return { text: shortDate(iso), tone: 'gray' };
+  if (diff < 0) return { text: `Atrasada há ${-diff} ${diff === -1 ? 'dia' : 'dias'}`, tone: 'red' };
+  if (diff === 0) return { text: 'Vence hoje', tone: 'amber' };
+  if (diff === 1) return { text: 'Amanhã', tone: 'gray' };
+  if (diff < 7) return { text: `Em ${diff} dias`, tone: 'gray' };
+  return { text: shortDate(iso), tone: 'gray' };
+}
+
+export function money(cents: number | null | undefined): string {
+  return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: cents && cents % 100 ? 2 : 0 }).format((cents ?? 0) / 100);
+}
+
+export function cnpjLabel(cnpj: string | null): string {
+  if (!cnpj || cnpj.length !== 14) return cnpj ?? '';
+  return `${cnpj.slice(0, 2)}.${cnpj.slice(2, 5)}.${cnpj.slice(5, 8)}/${cnpj.slice(8, 12)}-${cnpj.slice(12)}`;
+}
+
+export function initials(name: string): string {
+  return name
+    .split(' ')
+    .filter(Boolean)
+    .map((part) => part[0])
+    .slice(0, 2)
+    .join('')
+    .toUpperCase();
+}
+
+export function relativeTime(date: Date | string): string {
+  const d = typeof date === 'string' ? new Date(date) : date;
+  const minutes = Math.round((Date.now() - d.getTime()) / 60_000);
+  if (minutes < 1) return 'agora';
+  if (minutes < 60) return `há ${minutes} min`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `há ${hours} h`;
+  const days = Math.round(hours / 24);
+  if (days === 1) return 'ontem';
+  if (days < 30) return `há ${days} dias`;
+  return shortDate(d.toISOString());
+}
+
+export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
