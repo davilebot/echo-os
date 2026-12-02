@@ -5,6 +5,10 @@ import { canSeeMoney } from '@/lib/access';
 import { HEALTH_LABEL, STATUS_LABEL, listAccounts } from '@/lib/accounts';
 import { money, shortDate } from '@/lib/format';
 import { getMe } from '@/lib/session';
+import { and, asc, eq } from 'drizzle-orm';
+import { NewClientButton } from '@/components/clients/ClientForms';
+import { db } from '@/db';
+import { people, taxonomyValues } from '@/db/schema';
 import { HEALTH_TONE, STATUS_TONE } from '@/lib/tones';
 
 export const metadata = { title: 'Clientes' };
@@ -14,9 +18,23 @@ export default async function ClientesPage() {
   const me = await getMe();
   const accounts = await listAccounts(me);
   const money$ = canSeeMoney(me);
+  const [team, segments] = me.role === 'diretoria'
+    ? await Promise.all([
+        db.select({ id: people.id, name: people.name }).from(people).where(and(eq(people.active, true), eq(people.kind, 'humano'))).orderBy(asc(people.name)),
+        db.select({ id: taxonomyValues.id, name: taxonomyValues.label }).from(taxonomyValues).where(and(eq(taxonomyValues.taxonomy, 'segmento'), eq(taxonomyValues.active, true))).orderBy(asc(taxonomyValues.position)),
+      ])
+    : [[], []];
   return (
     <>
-      <PageHeader title="Clientes" actions={<span className="text-[13px] text-fg-3">{accounts.length} na carteira{money$ ? ` · ${money(accounts.reduce((s, a) => s + a.mrrCents, 0))} por mês` : ''}</span>} />
+      <PageHeader
+        title="Clientes"
+        actions={
+          <>
+            <span className="text-[13px] text-fg-3">{accounts.length} na carteira{money$ ? ` · ${money(accounts.reduce((s, a) => s + a.mrrCents, 0))} por mês` : ''}</span>
+            {me.role === 'diretoria' ? <NewClientButton people={team} segments={segments} meId={me.id} /> : null}
+          </>
+        }
+      />
       <div className="mx-auto w-full max-w-[1180px] px-5 pt-4 pb-36 md:px-12">
         {!accounts.length ? (
           <EmptyState icon="empresa" title="Nenhum cliente visível" description="Você vê os clientes que são seus ou que foram compartilhados com você." />
@@ -52,7 +70,7 @@ export default async function ClientesPage() {
                     {money$ ? <td className="px-3 py-3 text-right tabular-nums">{money(a.mrrCents)}</td> : null}
                     <td className="px-3 py-3 text-right tabular-nums">{a.openTasks}{a.lateTasks ? <span className="text-bad"> · {a.lateTasks} atrasadas</span> : null}</td>
                     <td className="px-3 py-3 tabular-nums">{shortDate(a.nextContractEnd)}</td>
-                    <td className="px-5 py-3 text-fg-2">{a.lastContactDays === null ? 'Nunca' : a.lastContactDays === 0 ? 'Hoje' : `Há ${a.lastContactDays} dias`}</td>
+                    <td className="px-5 py-3 text-fg-2">{a.lastContactDays === null ? 'Nunca' : a.lastContactDays === 0 ? 'Hoje' : `Há ${a.lastContactDays} ${a.lastContactDays === 1 ? 'dia' : 'dias'}`}</td>
                   </tr>
                 ))}
               </tbody>

@@ -1,0 +1,183 @@
+'use client';
+
+import { useRouter } from 'next/navigation';
+import { useState, useTransition, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+
+import { createClient, logInteraction, raiseSignal, resolveSignal } from '@/app/(app)/account-actions';
+import { cx } from '@/components/cx';
+import { useToast } from '@/components/toast';
+import { Button } from '@/components/ui';
+import { todayISO } from '@/lib/format';
+
+type Option = { id: number; name: string };
+const field = 'h-10 w-full rounded-ctl bg-sunken px-3 text-[13.5px] outline-none ring-1 ring-line ring-inset focus:ring-accent-mark';
+
+function Label({ text, children, className }: { text: string; children: ReactNode; className?: string }) {
+  return (
+    <label className={cx('grid content-start gap-2', className)}>
+      <span className="text-[12.5px] text-fg-3">{text}</span>
+      {children}
+    </label>
+  );
+}
+
+/** Painel que abre por cima, em vez de mandar para outra tela. */
+function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  // Portal: o cabeçalho tem desfoque, que prenderia o "fixed" dentro dele.
+  return createPortal(
+    <div className="fixed inset-0 z-[70] grid place-items-end md:place-items-center" role="dialog" aria-label={title}>
+      <button type="button" aria-label="Fechar" className="absolute inset-0 bg-[var(--scrim)] animate-[fade-in_200ms]" onClick={onClose} />
+      <div className="relative max-h-[90dvh] w-full overflow-y-auto rounded-t-sheet bg-surface p-6 shadow-pop md:w-[560px] md:rounded-sheet md:p-8">
+        <h2 className="mb-6 font-display text-[21px] font-semibold tracking-[-0.02em]">{title}</h2>
+        {children}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+export function NewClientButton({ people, segments, meId }: { people: Option[]; segments: Option[]; meId: number }) {
+  const [open, setOpen] = useState(false);
+  const [pending, start] = useTransition();
+  const toast = useToast();
+  return (
+    <>
+      <Button onClick={() => setOpen(true)}>Novo cliente</Button>
+      {open ? (
+        <Sheet title="Novo cliente" onClose={() => setOpen(false)}>
+          <form
+            className="grid gap-5 sm:grid-cols-2"
+            action={(form) =>
+              start(async () => {
+                const r = await createClient({
+                  tradeName: String(form.get('tradeName') ?? ''),
+                  cnpj: String(form.get('cnpj') ?? ''),
+                  city: String(form.get('city') ?? ''),
+                  uf: String(form.get('uf') ?? ''),
+                  segmentId: Number(form.get('segmentId')) || null,
+                  ownerId: Number(form.get('ownerId')),
+                  startOn: String(form.get('startOn') ?? ''),
+                  endOn: String(form.get('endOn') ?? ''),
+                  autoRenew: form.get('autoRenew') === 'on',
+                });
+                if (r && !r.ok) toast(r.error);
+              })
+            }
+          >
+            <Label text="Nome do cliente" className="sm:col-span-2"><input name="tradeName" required autoFocus className={field} /></Label>
+            <Label text="CNPJ"><input name="cnpj" inputMode="numeric" placeholder="só números" className={field} /></Label>
+            <Label text="Segmento">
+              <select name="segmentId" className={field} defaultValue="">
+                <option value="">Sem segmento</option>
+                {segments.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            </Label>
+            <Label text="Cidade"><input name="city" className={field} /></Label>
+            <Label text="UF"><input name="uf" maxLength={2} className={field} /></Label>
+            <Label text="Dono da conta" className="sm:col-span-2">
+              <select name="ownerId" className={field} defaultValue={meId}>
+                {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            </Label>
+            <Label text="Início do contrato"><input name="startOn" type="date" required defaultValue={todayISO()} className={field} /></Label>
+            <Label text="Fim do contrato"><input name="endOn" type="date" className={field} /></Label>
+            <label className="flex items-center gap-2.5 text-[13.5px] sm:col-span-2">
+              <input name="autoRenew" type="checkbox" className="size-4 accent-[var(--pri)]" /> Renova sozinho no fim
+            </label>
+            <p className="text-[12.5px] leading-relaxed text-fg-3 sm:col-span-2">Depois de salvar, você vai para a aba de serviços para incluir o que o cliente contratou. É lá que as rotinas começam.</p>
+            <div className="flex justify-end gap-2 sm:col-span-2">
+              <Button variant="ghost" onClick={() => setOpen(false)}>Cancelar</Button>
+              <Button type="submit" disabled={pending}>{pending ? 'Salvando…' : 'Criar cliente'}</Button>
+            </div>
+          </form>
+        </Sheet>
+      ) : null}
+    </>
+  );
+}
+
+/** Ações do dia a dia na página do cliente: registrar conversa e mexer na saúde. */
+export function ClientActions({ accountId, types, reasons, signals }: { accountId: number; types: Option[]; reasons: Option[]; signals: Array<{ id: number; level: 'atencao' | 'risco'; reason: string; note: string | null }> }) {
+  const [open, setOpen] = useState<null | 'conversa' | 'saude'>(null);
+  const [pending, start] = useTransition();
+  const toast = useToast();
+  const router = useRouter();
+  const done = (r: { ok: boolean; error?: string }, msg: string) => {
+    if (!r.ok) return toast(r.error ?? 'Não deu certo.');
+    toast(msg);
+    setOpen(null);
+    router.refresh();
+  };
+  return (
+    <>
+      <Button variant="secondary" size="sm" onClick={() => setOpen('conversa')}>Registrar conversa</Button>
+      <Button variant="secondary" size="sm" onClick={() => setOpen('saude')}>Saúde{signals.length ? ` · ${signals.length}` : ''}</Button>
+
+      {open === 'conversa' ? (
+        <Sheet title="Registrar conversa" onClose={() => setOpen(null)}>
+          <form
+            className="grid gap-5 sm:grid-cols-2"
+            action={(form) =>
+              start(async () =>
+                done(
+                  await logInteraction({ accountId, typeId: Number(form.get('typeId')), at: String(form.get('at')), title: String(form.get('title') ?? ''), summary: String(form.get('summary') ?? ''), nextStep: String(form.get('nextStep') ?? '') }),
+                  'Conversa registrada.',
+                ),
+              )
+            }
+          >
+            <Label text="Tipo">
+              <select name="typeId" className={field}>{types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
+            </Label>
+            <Label text="Quando"><input name="at" type="date" defaultValue={todayISO()} className={field} /></Label>
+            <Label text="Assunto" className="sm:col-span-2"><input name="title" required autoFocus className={field} /></Label>
+            <Label text="O que foi falado" className="sm:col-span-2"><textarea name="summary" rows={4} className={cx(field, 'h-auto py-2.5 leading-relaxed')} /></Label>
+            <Label text="Próximo passo" className="sm:col-span-2"><input name="nextStep" className={field} /></Label>
+            <div className="flex justify-end gap-2 sm:col-span-2">
+              <Button variant="ghost" onClick={() => setOpen(null)}>Cancelar</Button>
+              <Button type="submit" disabled={pending}>Registrar</Button>
+            </div>
+          </form>
+        </Sheet>
+      ) : null}
+
+      {open === 'saude' ? (
+        <Sheet title="Saúde do cliente" onClose={() => setOpen(null)}>
+          {signals.length ? (
+            <ul className="mb-8 grid gap-2">
+              {signals.map((s) => (
+                <li key={s.id} className="flex items-start gap-3 rounded-inner bg-sunken px-4 py-3">
+                  <span className={cx('mt-1.5 size-2 shrink-0 rounded-full', s.level === 'risco' ? 'bg-bad' : 'bg-warn')} />
+                  <span className="min-w-0 flex-1 text-[13.5px]">
+                    <b className="font-medium">{s.level === 'risco' ? 'Risco' : 'Atenção'}: {s.reason}</b>
+                    {s.note ? <span className="mt-0.5 block text-fg-3">{s.note}</span> : null}
+                  </span>
+                  <button type="button" disabled={pending} onClick={() => start(async () => done(await resolveSignal(s.id), 'Sinal resolvido.'))} className="shrink-0 cursor-pointer text-[12.5px] font-medium text-accent hover:underline">Resolver</button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mb-8 text-[13.5px] text-fg-3">Nenhum sinal aberto. A saúde também muda sozinha com tarefas atrasadas, bloqueios e contrato perto do fim sem renovação.</p>
+          )}
+          <form
+            className="grid gap-5 sm:grid-cols-2"
+            action={(form) => start(async () => done(await raiseSignal({ accountId, level: form.get('level') === 'risco' ? 'risco' : 'atencao', reasonId: Number(form.get('reasonId')), note: String(form.get('note') ?? '') }), 'Sinal registrado.'))}
+          >
+            <Label text="Nível">
+              <select name="level" className={field}><option value="atencao">Atenção</option><option value="risco">Risco</option></select>
+            </Label>
+            <Label text="Motivo">
+              <select name="reasonId" className={field}>{reasons.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
+            </Label>
+            <Label text="Observação" className="sm:col-span-2"><input name="note" className={field} /></Label>
+            <div className="flex justify-end gap-2 sm:col-span-2">
+              <Button variant="ghost" onClick={() => setOpen(null)}>Fechar</Button>
+              <Button type="submit" disabled={pending}>Abrir sinal</Button>
+            </div>
+          </form>
+        </Sheet>
+      ) : null}
+    </>
+  );
+}

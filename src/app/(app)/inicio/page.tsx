@@ -14,6 +14,7 @@ import { notifications } from '@/db/schema';
 import { getMe } from '@/lib/session';
 import { listTasks, type TaskRow } from '@/lib/tasks';
 import { HEALTH_TONE } from '@/lib/tones';
+import { revenueAtRisk } from '@/lib/metrics';
 
 export const metadata = { title: 'Início' };
 
@@ -60,6 +61,7 @@ export default async function InicioPage() {
   const hour = Number(new Date().toLocaleString('en-US', { hour: 'numeric', hour12: false, timeZone: 'America/Sao_Paulo' }));
   const hello = hour < 12 ? 'Bom dia' : hour < 18 ? 'Boa tarde' : 'Boa noite';
   const attention = accounts.filter((a) => a.health !== 'boa');
+  const risk = revenueAtRisk(accounts);
   const stages = [
     { title: 'Atrasadas', list: late, empty: 'Nada atrasado.' },
     { title: 'Para hoje', list: now, empty: 'Nada vence hoje.' },
@@ -119,6 +121,36 @@ export default async function InicioPage() {
               </div>
             ) : null}
           </div>
+          {canSeeMoney(me) ? (
+            <section aria-label="Receita em risco" className="rounded-card bg-surface shadow-surface">
+              <div className="px-6 pt-6 pb-5">
+                <div className="flex items-baseline justify-between gap-3">
+                  <h2 className="text-[15px] font-semibold tracking-[-0.01em]">Receita em risco</h2>
+                  <Link href="/metricas" className="text-[12.5px] text-fg-3 hover:text-fg">Métricas</Link>
+                </div>
+                <p className={cx('mt-3 font-display text-[30px] leading-none font-semibold tabular-nums', risk.riskCents ? 'text-bad' : 'text-fg')}>{money(risk.riskCents)}</p>
+                <p className="mt-2 text-[12.5px] text-fg-3">
+                  {risk.riskCents ? `${Math.round(risk.share * 100)}% da mensalidade, em ${risk.risk.length} ${risk.risk.length === 1 ? 'cliente' : 'clientes'}` : 'Nenhum cliente em risco agora'}
+                  {risk.watchCents ? ` · mais ${money(risk.watchCents)} em atenção` : ''}
+                </p>
+              </div>
+              {risk.risk.length ? (
+                <ul className="border-t border-line-soft p-2">
+                  {risk.risk.map((a) => (
+                    <li key={a.id}>
+                      <Link href={`/clientes/${a.id}`} className="grid gap-1 rounded-inner px-4 py-3 hover:bg-hover">
+                        <span className="flex items-center gap-3">
+                          <b className="min-w-0 flex-1 truncate text-[14px] font-semibold">{a.name}</b>
+                          <span className="text-[13px] font-medium text-bad tabular-nums">{money(a.mrrCents)}</span>
+                        </span>
+                        <span className="truncate text-[12.5px] text-fg-3">{a.causes[0]?.label}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </section>
+          ) : null}
           <Card title="Carteira" padded={false} actions={<Link href="/clientes" className="text-[12.5px] text-fg-3 hover:text-fg">Ver todos</Link>}>
             <ul className="p-2">
               {accounts.sort((a, b) => ({ risco: 0, atencao: 1, boa: 2 })[a.health] - ({ risco: 0, atencao: 1, boa: 2 })[b.health]).map((a) => (

@@ -20,7 +20,9 @@ import { RoutineTrack } from '@/components/routines/RoutineTrack';
 import { db } from '@/db';
 import { services as servicesTable } from '@/db/schema';
 import { routineTracks } from '@/lib/routine-engine';
-import { asc, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { ClientActions } from '@/components/clients/ClientForms';
+import { healthSignals, taxonomyValues } from '@/db/schema';
 import { AddService, OwnerSelect } from './ServiceControls';
 
 
@@ -67,6 +69,10 @@ export default async function ClientePage({ params, searchParams }: { params: Pr
   const money$ = canSeeMoney(me);
   const today = todayISO();
   const activeContract = detail.contracts.find((c) => c.status === 'ativo');
+  const [taxRows, openSignals] = await Promise.all([
+    db.select({ id: taxonomyValues.id, name: taxonomyValues.label, taxonomy: taxonomyValues.taxonomy }).from(taxonomyValues).where(and(sql`${taxonomyValues.taxonomy} in ('tipo_interacao','motivo_saude')`, eq(taxonomyValues.active, true))).orderBy(asc(taxonomyValues.position)),
+    db.select({ id: healthSignals.id, level: healthSignals.level, reason: taxonomyValues.label, note: healthSignals.note }).from(healthSignals).innerJoin(taxonomyValues, eq(taxonomyValues.id, healthSignals.reasonId)).where(and(eq(healthSignals.accountId, id), isNull(healthSignals.resolvedAt))),
+  ]);
 
   return (
     <>
@@ -82,6 +88,7 @@ export default async function ClientePage({ params, searchParams }: { params: Pr
           <>
             <Badge tone={STATUS_TONE[summary.status]} dot>{STATUS_LABEL[summary.status]}</Badge>
             <Badge tone={HEALTH_TONE[summary.health]}>Saúde: {HEALTH_LABEL[summary.health]}</Badge>
+            <ClientActions accountId={id} types={taxRows.filter((t) => t.taxonomy === 'tipo_interacao')} reasons={taxRows.filter((t) => t.taxonomy === 'motivo_saude')} signals={openSignals} />
           </>
         }
       />

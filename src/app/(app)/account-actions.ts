@@ -1,0 +1,81 @@
+'use server';
+
+import { and, eq, isNull } from 'drizzle-orm';
+import { revalidatePath } from 'next/cache';
+import { redirect } from 'next/navigation';
+
+import { db } from '@/db';
+import { accounts, auditLog, contracts, healthSignals, interactions, organizations, people, taxonomyValues } from '@/db/schema';
+import { canSeeAccount } from '@/lib/access';
+import { todayISO } from '@/lib/format';
+import { getMe } from '@/lib/session';
+
+type Result = { ok: true } | { ok: false; error: string };
+const ISO = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Novo cliente: empresa, conta e contrato de uma vez. Os serviços entram
+ * depois, na aba Serviços e contrato, e é isso que dispara as rotinas.
+ */
+export async function createClient(input: { tradeName: string; cnpj: string; city: string; uf: string; segmentId: number | null; ownerId: number; startOn: string; endOn: string; autoRenew: boolean }): Promise<Result & { id?: number }> {
+  const me = await getMe();
+  if (me.role !== 'diretoria') return { ok: false, error: 'Por enquanto só a diretoria cadastra clientes.' };
+  const tradeName = input.tradeName.trim();
+  if (!tradeName) return { ok: false, error: 'Dê o nome do cliente.' };
+  const cnpj = input.cnpj.replace(/\D/g, '') || null;
+  if (cnpj && cnpj.length !== 14) return { ok: false, error: 'O CNPJ precisa ter 14 números.' };
+  if (!ISO.test(input.startOn)) return { ok: false, error: 'Escolha a data de início do contrato.' };
+  if (input.endOn && (!ISO.test(input.endOn) || input.endOn <= input.startOn)) return { ok: false, error: 'O fim do contrato precisa ser depois do início.' };
+  const [owner] = await db.select({ id: people.id }).from(people).where(and(eq(people.id, input.ownerId), eq(people.active, true)));
+  if (!owner) return { ok: false, error: 'Escolha quem é o dono da conta.' };
+  if (cnpj) {
+    const [dup] = await db.select({ id: accounts.id }).from(organizations).leftJoin(accounts, eq(accounts.organizationId, organizations.id)).where(eq(organizations.cnpj, cnpj));
+    if (dup) return { ok: false, error: dup.id ? 'Já existe um cliente com esse CNPJ.' : 'Essa empresa já existe na base (veio de uma entrega). Fale com o suporte para virar cliente.' };
+  }
+
+  const id = await db.transaction(async (tx) => {
+    const [org] = await tx.insert(organizations).values({ tradeName, cnpj, city: input.city.trim() || null, uf: input.uf.trim().toUpperCase().slice(0, 2) || null, segmentId: input.segmentId }).returning();
+    const [account] = await tx.insert(accounts).values({ organizationId: org.id, ownerId: input.ownerId }).returning();
+    const [contract] = await tx.insert(contracts).values({ accountId: account.id, title: `Contrato ${tradeName}`, signedOn: input.startOn, startOn: input.startOn, endOn: input.endOn || null, autoRenew: input.autoRenew }).returning();
+    await tx.insert(auditLog).values({ entityType: 'contrato', entityId: contract.id, field: 'criado', after: tradeName as never, actorId: me.id });
+    return account.id;
+  });
+  revalidatePath('/', 'layout');
+  redirect(`/clientes/${id}?aba=servicos`);
+}
+
+/** Registra uma conversa com o cliente. Conta como último contato. */
+export async function logInteraction(input: { accountId: number; typeId: number; at: string; title: string; summary: string; nextStep: string }): Promise<Result> {
+  const me = await getMe();
+  if (!(await canSeeAccount(me, input.accountId))) return { ok: false, error: 'Sem acesso a este cliente.' };
+  if (!input.title.trim()) return { ok: false, error: 'Dê um título para a conversa.' };
+  if (!ISO.test(input.at)) return { ok: false, error: 'Escolha a data.' };
+  const [type] = await db.select({ id: taxonomyValues.id }).from(taxonomyValues).where(and(eq(taxonomyValues.id, input.typeId), eq(taxonomyValues.taxonomy, 'tipo_interacao')));
+  if (!type) return { ok: false, error: 'Escolha o tipo da conversa.' };
+  await db.insert(interactions).values({ accountId: input.accountId, typeId: input.typeId, at: input.at === todayISO() ? new Date() : new Date(`${input.at}T12:00:00-03:00`), title: input.title.trim(), summary: input.summary.trim() || null, nextStep: input.nextStep.trim() || null, createdById: me.id });
+  revalidatePath(`/clientes/${input.accountId}`);
+  return { ok: true };
+}
+
+/** Sinal de saúde manual: atenção ou risco, com motivo. Fica aberto até alguém resolver. */
+export async function raiseSignal(input: { accountId: number; level: 'atencao' | 'risco'; reasonId: number; note: string }): Promise<Result> {
+  const me = await getMe();
+  if (!(await canSeeAccount(me, input.accountId))) return { ok: false, error: 'Sem acesso a este cliente.' };
+  const [reason] = await db.select({ id: taxonomyValues.id }).from(taxonomyValues).where(and(eq(taxonomyValues.id, input.reasonId), eq(taxonomyValues.taxonomy, 'motivo_saude')));
+  if (!reason) return { ok: false, error: 'Escolha o motivo.' };
+  await db.insert(healthSignals).values({ accountId: input.accountId, level: input.level, reasonId: input.reasonId, note: input.note.trim() || null, authorId: me.id });
+  await db.insert(auditLog).values({ entityType: 'conta', entityId: input.accountId, field: 'sinal_saude', after: input.level as never, actorId: me.id });
+  revalidatePath('/', 'layout');
+  return { ok: true };
+}
+
+export async function resolveSignal(signalId: number): Promise<Result> {
+  const me = await getMe();
+  const [signal] = await db.select().from(healthSignals).where(and(eq(healthSignals.id, signalId), isNull(healthSignals.resolvedAt)));
+  if (!signal) return { ok: true };
+  if (!(await canSeeAccount(me, signal.accountId))) return { ok: false, error: 'Sem acesso a este cliente.' };
+  await db.update(healthSignals).set({ resolvedAt: new Date() }).where(eq(healthSignals.id, signalId));
+  await db.insert(auditLog).values({ entityType: 'conta', entityId: signal.accountId, field: 'sinal_resolvido', before: signal.level as never, actorId: me.id });
+  revalidatePath('/', 'layout');
+  return { ok: true };
+}

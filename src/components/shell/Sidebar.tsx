@@ -23,6 +23,7 @@ export const MAIN: Array<{ href: string; label: string; icon: IconName; count?: 
   { href: '/tarefas', label: 'Minhas tarefas', icon: 'tarefa', count: 'myTasks' },
   { href: '/clientes', label: 'Clientes', icon: 'empresa' },
   { href: '/projetos', label: 'Projetos', icon: 'espaco' },
+  { href: '/metricas', label: 'Métricas', icon: 'resultados' },
   { href: '/conhecimento', label: 'Conhecimento', icon: 'livro' },
 ];
 

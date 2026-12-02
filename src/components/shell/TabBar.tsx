@@ -48,6 +48,7 @@ export function TabBar({ inbox, settings }: ShellProps) {
             <button type="button" onClick={() => { setMore(false); openCommandPalette(); }} className="flex h-11 cursor-pointer items-center gap-3 rounded-inner bg-sunken px-3 text-[14px] text-fg-3">
               <Icon name="busca" /> Buscar ou criar…
             </button>
+            <Link href="/metricas" className="flex h-11 items-center gap-3 rounded-inner px-3 text-[14px] hover:bg-hover"><Icon name="resultados" /> Métricas</Link>
             <Link href="/conhecimento" className="flex h-11 items-center gap-3 rounded-inner px-3 text-[14px] hover:bg-hover"><Icon name="livro" /> Conhecimento</Link>
             {settings ? <Link href="/ajustes" className="flex h-11 items-center gap-3 rounded-inner px-3 text-[14px] hover:bg-hover"><Icon name="ajustes" /> Ajustes</Link> : null}
             <div className="flex items-center justify-between px-3 pt-2">
