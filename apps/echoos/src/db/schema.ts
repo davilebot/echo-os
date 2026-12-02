@@ -62,6 +62,12 @@ export const people = pgTable('people', {
   kind: text('kind').$type<'humano' | 'agente'>().notNull().default('humano'),
   roleId: integer('role_id').notNull().references(() => roles.id),
   active: boolean('active').notNull().default(true),
+  /** Sobe a cada troca de senha ou desativação: derruba as sessões antigas. */
+  sessionVersion: integer('session_version').notNull().default(0),
+  /** Link de primeiro acesso ou de nova senha: só o hash fica no banco. */
+  setupTokenHash: text('setup_token_hash'),
+  setupTokenExpiresAt: timestamp('setup_token_expires_at', { withTimezone: true }),
+  lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
   createdAt: created(),
 });
 

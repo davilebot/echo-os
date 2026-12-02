@@ -1,6 +1,10 @@
 /*
- * Base de demonstração. Todos os nomes, CNPJs e valores são fictícios.
- * Recria tudo do zero: `npm run db:seed`.
+ * Dois modos:
+ * `npm run db:seed` recria a base de demonstração do zero (nomes, CNPJs e valores fictícios).
+ * `SEED_MODE=base` (o `npm run db:setup`, que o container roda ao subir) só configura um
+ * banco vazio: papéis, times, listas, serviços com rotinas, cadastros do financeiro e o
+ * primeiro acesso da diretoria (ADMIN_NAME, ADMIN_EMAIL, ADMIN_PASSWORD). Se o banco já
+ * estiver configurado, não mexe em nada.
  */
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
@@ -41,8 +45,19 @@ const todo = (...items: Array<[string, boolean]>) => ({
 });
 const doc = (...content: unknown[]): s.Doc => ({ type: 'doc', content });
 
+const BASE = process.env.SEED_MODE === 'base';
+
 async function main() {
-  await sql.unsafe(`do $$ declare r record; begin
+  if (BASE) {
+    const [{ n }] = await sql`select count(*)::int as n from roles`;
+    if (n > 0) {
+      console.log('Banco já configurado. Nada a fazer.');
+      return sql.end();
+    }
+    const missing = ['ADMIN_NAME', 'ADMIN_EMAIL', 'ADMIN_PASSWORD'].filter((k) => !process.env[k]?.trim());
+    if (missing.length) throw new Error(`Faltam variáveis para criar o primeiro acesso: ${missing.join(', ')}`);
+    if (process.env.ADMIN_PASSWORD!.length < 10) throw new Error('ADMIN_PASSWORD precisa ter pelo menos 10 caracteres.');
+  } else await sql.unsafe(`do $$ declare r record; begin
     for r in (select tablename from pg_tables where schemaname = 'public') loop
       execute 'truncate table ' || quote_ident(r.tablename) || ' restart identity cascade';
     end loop; end $$;`);
@@ -73,22 +88,30 @@ async function main() {
     .values([{ name: 'Diretoria' }, { name: 'Operação' }, { name: 'Comercial' }, { name: 'Financeiro' }])
     .returning();
 
-  const hash = await bcrypt.hash(process.env.SEED_PASSWORD ?? 'echoos-demo-2026', 10);
+  const hash = await bcrypt.hash(BASE ? process.env.ADMIN_PASSWORD! : (process.env.SEED_PASSWORD ?? 'echoos-demo-2026'), 10);
   const [davi, luiz, carla, rafael] = await db
     .insert(s.people)
-    .values([
-      { name: 'Davi', email: 'davi@demo.echoos', passwordHash: hash, roleId: diretoria.id },
-      { name: 'Luiz Andrade', email: 'luiz@demo.echoos', passwordHash: hash, roleId: gestor.id },
-      { name: 'Carla Mendes', email: 'carla@demo.echoos', passwordHash: hash, roleId: gestor.id },
-      { name: 'Rafael Lima', email: 'rafael@demo.echoos', passwordHash: hash, roleId: comercial.id },
-    ])
+    .values(
+      BASE
+        ? [{ name: process.env.ADMIN_NAME!.trim(), email: process.env.ADMIN_EMAIL!.trim().toLowerCase(), passwordHash: hash, roleId: diretoria.id }]
+        : [
+            { name: 'Davi', email: 'davi@demo.echoos', passwordHash: hash, roleId: diretoria.id },
+            { name: 'Luiz Andrade', email: 'luiz@demo.echoos', passwordHash: hash, roleId: gestor.id },
+            { name: 'Carla Mendes', email: 'carla@demo.echoos', passwordHash: hash, roleId: gestor.id },
+            { name: 'Rafael Lima', email: 'rafael@demo.echoos', passwordHash: hash, roleId: comercial.id },
+          ],
+    )
     .returning();
-  await db.insert(s.memberships).values([
-    { personId: davi.id, departmentId: dDir.id, title: 'Diretor' },
-    { personId: luiz.id, departmentId: dOp.id, title: 'Gestor de carteira', supervisorId: davi.id },
-    { personId: carla.id, departmentId: dOp.id, title: 'Especialista em treinamento', supervisorId: davi.id },
-    { personId: rafael.id, departmentId: dCom.id, title: 'Executivo comercial', supervisorId: davi.id },
-  ]);
+  await db.insert(s.memberships).values(
+    BASE
+      ? [{ personId: davi.id, departmentId: dDir.id, title: 'Diretoria' }]
+      : [
+          { personId: davi.id, departmentId: dDir.id, title: 'Diretor' },
+          { personId: luiz.id, departmentId: dOp.id, title: 'Gestor de carteira', supervisorId: davi.id },
+          { personId: carla.id, departmentId: dOp.id, title: 'Especialista em treinamento', supervisorId: davi.id },
+          { personId: rafael.id, departmentId: dCom.id, title: 'Executivo comercial', supervisorId: davi.id },
+        ],
+  );
   void dFin;
 
   /* Taxonomias */
@@ -194,7 +217,7 @@ async function main() {
       { name: 'Echo', kind: 'empresa' },
       { name: 'Operação', kind: 'departamento', departmentId: dOp.id },
       { name: 'Pessoal', kind: 'pessoal', ownerId: davi.id },
-      { name: 'Pessoal', kind: 'pessoal', ownerId: luiz.id },
+      ...(BASE ? [] : [{ name: 'Pessoal', kind: 'pessoal' as const, ownerId: luiz.id }]),
     ])
     .returning();
   void envDavi;
@@ -254,6 +277,53 @@ async function main() {
     { kind: 'decisao', title: 'Vai ter nova sessão?', delay: 3 },
     { kind: 'repetir', title: 'Próxima sessão', delay: 7, jump: 0 },
   ]);
+
+  /* Financeiro: cadastros iniciais, recorrências e um ano de histórico fictício */
+  const cat = async (name: string, kind: 'receita' | 'despesa', position: number, extra: Partial<typeof s.finCategories.$inferInsert> = {}) =>
+    (await db.insert(s.finCategories).values({ name, kind, position, ...extra }).returning())[0];
+  const catRec = await cat('Serviços recorrentes', 'receita', 0);
+  await cat('Projetos avulsos', 'receita', 1);
+  const catOutras = await cat('Outras receitas', 'receita', 2);
+  const gPessoas = await cat('Pessoas', 'despesa', 0);
+  const catPro = await cat('Pró labore e salários', 'despesa', 0, { parentId: gPessoas.id, nature: 'fixa' });
+  const catFree = await cat('Freelancers', 'despesa', 1, { parentId: gPessoas.id, nature: 'variavel' });
+  const gFerr = await cat('Ferramentas e dados', 'despesa', 1);
+  const catSoft = await cat('Assinaturas de software', 'despesa', 0, { parentId: gFerr.id, nature: 'fixa' });
+  const catDados = await cat('Dados e enriquecimento', 'despesa', 1, { parentId: gFerr.id, nature: 'variavel' });
+  const gEsc = await cat('Escritório', 'despesa', 2);
+  const catEsc = await cat('Aluguel e coworking', 'despesa', 0, { parentId: gEsc.id, nature: 'fixa' });
+  const gImp = await cat('Impostos e taxas', 'despesa', 3);
+  const catImp = await cat('Impostos sobre faturamento', 'despesa', 0, { parentId: gImp.id, nature: 'variavel', isTax: true });
+  const catTaxa = await cat('Taxas de cobrança', 'despesa', 1, { parentId: gImp.id, nature: 'variavel' });
+  const gAdm = await cat('Administrativo', 'despesa', 4);
+  const catCont = await cat('Contabilidade e jurídico', 'despesa', 0, { parentId: gAdm.id, nature: 'fixa' });
+  await cat('Marketing', 'despesa', 5, { nature: 'variavel' });
+
+  const firstOfYearAgo = (() => {
+    const d = new Date(today.getFullYear(), today.getMonth() - 11, 1);
+    return iso(new Date(Date.UTC(d.getFullYear(), d.getMonth(), 1)));
+  })();
+  const openingOn = BASE ? iso(today) : firstOfYearAgo;
+  const [banco, asaas, cartao] = await db
+    .insert(s.finAccounts)
+    .values([
+      { name: 'Conta corrente', kind: 'banco', openingCents: BASE ? 0 : 9_000_00, openingOn, position: 0 },
+      { name: 'Asaas', kind: 'asaas', openingCents: 0, openingOn, position: 1 },
+      { name: 'Cartão da empresa', kind: 'cartao', openingCents: 0, openingOn, closingDay: 25, dueDay: 5, position: 2 },
+    ])
+    .returning();
+  const [ccLeads, , ccEstrutura] = await db
+    .insert(s.costCenters)
+    .values([
+      { name: 'Leads', kind: 'servico', serviceId: svLeads.id },
+      { name: 'Treinamento', kind: 'servico', serviceId: svTrein.id },
+      { name: 'Estrutura', kind: 'estrutura' },
+    ])
+    .returning();
+  if (BASE) {
+    console.log(`Banco configurado. Entre com ${davi.email} e a senha de ADMIN_PASSWORD, e troque a senha em Minha conta.`);
+    return sql.end();
+  }
 
   /* Organizações: clientes e empresas entregues como lead */
   const cnpj = (n: number) => String(10_000_000_000_000 + n * 7_919_311).slice(0, 14);
@@ -516,47 +586,6 @@ async function main() {
   if (mentionRows.length) await db.insert(s.mentions).values(mentionRows);
   void briefing;
 
-  /* Financeiro: cadastros iniciais, recorrências e um ano de histórico fictício */
-  const cat = async (name: string, kind: 'receita' | 'despesa', position: number, extra: Partial<typeof s.finCategories.$inferInsert> = {}) =>
-    (await db.insert(s.finCategories).values({ name, kind, position, ...extra }).returning())[0];
-  const catRec = await cat('Serviços recorrentes', 'receita', 0);
-  await cat('Projetos avulsos', 'receita', 1);
-  const catOutras = await cat('Outras receitas', 'receita', 2);
-  const gPessoas = await cat('Pessoas', 'despesa', 0);
-  const catPro = await cat('Pró labore e salários', 'despesa', 0, { parentId: gPessoas.id, nature: 'fixa' });
-  const catFree = await cat('Freelancers', 'despesa', 1, { parentId: gPessoas.id, nature: 'variavel' });
-  const gFerr = await cat('Ferramentas e dados', 'despesa', 1);
-  const catSoft = await cat('Assinaturas de software', 'despesa', 0, { parentId: gFerr.id, nature: 'fixa' });
-  const catDados = await cat('Dados e enriquecimento', 'despesa', 1, { parentId: gFerr.id, nature: 'variavel' });
-  const gEsc = await cat('Escritório', 'despesa', 2);
-  const catEsc = await cat('Aluguel e coworking', 'despesa', 0, { parentId: gEsc.id, nature: 'fixa' });
-  const gImp = await cat('Impostos e taxas', 'despesa', 3);
-  const catImp = await cat('Impostos sobre faturamento', 'despesa', 0, { parentId: gImp.id, nature: 'variavel', isTax: true });
-  const catTaxa = await cat('Taxas de cobrança', 'despesa', 1, { parentId: gImp.id, nature: 'variavel' });
-  const gAdm = await cat('Administrativo', 'despesa', 4);
-  const catCont = await cat('Contabilidade e jurídico', 'despesa', 0, { parentId: gAdm.id, nature: 'fixa' });
-  await cat('Marketing', 'despesa', 5, { nature: 'variavel' });
-
-  const firstOfYearAgo = (() => {
-    const d = new Date(today.getFullYear(), today.getMonth() - 11, 1);
-    return iso(new Date(Date.UTC(d.getFullYear(), d.getMonth(), 1)));
-  })();
-  const [banco, asaas, cartao] = await db
-    .insert(s.finAccounts)
-    .values([
-      { name: 'Conta corrente', kind: 'banco', openingCents: 9_000_00, openingOn: firstOfYearAgo, position: 0 },
-      { name: 'Asaas', kind: 'asaas', openingCents: 0, openingOn: firstOfYearAgo, position: 1 },
-      { name: 'Cartão da empresa', kind: 'cartao', openingCents: 0, openingOn: firstOfYearAgo, closingDay: 25, dueDay: 5, position: 2 },
-    ])
-    .returning();
-  const [ccLeads, , ccEstrutura] = await db
-    .insert(s.costCenters)
-    .values([
-      { name: 'Leads', kind: 'servico', serviceId: svLeads.id },
-      { name: 'Treinamento', kind: 'servico', serviceId: svTrein.id },
-      { name: 'Estrutura', kind: 'estrutura' },
-    ])
-    .returning();
   const [supCont, supCrm, supDados, supCowork] = await db
     .insert(s.organizations)
     .values([{ tradeName: 'Contábil Exemplo' }, { tradeName: 'CRM Exemplo' }, { tradeName: 'Base de Dados Exemplo' }, { tradeName: 'Coworking Exemplo' }])

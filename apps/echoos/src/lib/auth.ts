@@ -11,7 +11,7 @@ export type Role = 'diretoria' | 'gestor' | 'comercial';
 export const SESSION_COOKIE = 'echoos_session';
 export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
 
-export type SessionPayload = { uid: number; role: Role; exp: number };
+export type SessionPayload = { uid: number; role: Role; v: number; exp: number };
 
 function secret(): string {
   const value = process.env.AUTH_SECRET;
@@ -44,7 +44,7 @@ function safeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-export async function createSessionToken(session: { uid: number; role: Role }): Promise<string> {
+export async function createSessionToken(session: { uid: number; role: Role; v: number }): Promise<string> {
   const payload: SessionPayload = { ...session, exp: Date.now() + SESSION_MAX_AGE_SECONDS * 1000 };
   const encoded = base64UrlEncode(new TextEncoder().encode(JSON.stringify(payload)));
   return `${encoded}.${await hmac(encoded)}`;
@@ -60,7 +60,7 @@ export async function verifySessionToken(token: string | undefined): Promise<Ses
 
   try {
     const payload = JSON.parse(base64UrlDecode(encoded)) as SessionPayload;
-    if (!Number.isInteger(payload.uid) || !(payload.exp > Date.now())) return null;
+    if (!Number.isInteger(payload.uid) || !Number.isInteger(payload.v) || !(payload.exp > Date.now())) return null;
     if (!['diretoria', 'gestor', 'comercial'].includes(payload.role)) return null;
     return payload;
   } catch {

@@ -16,3 +16,9 @@ Precisa de Node 20 ou mais novo e PostgreSQL 16.
 5. `npm run dev` e abra http://localhost:3300
 
 Acessos de demonstração (senha `echoos-demo-2026`): davi@demo.echoos (diretoria), luiz@demo.echoos (gestor), carla@demo.echoos (gestora de treinamento), rafael@demo.echoos (comercial).
+
+## Em produção
+
+Passo a passo do Easypanel em [docs/DEPLOY_EASYPANEL.md](docs/DEPLOY_EASYPANEL.md). O container aplica as migrações (`scripts/migrate.ts`), configura um banco vazio com o primeiro acesso da diretoria (`SEED_MODE=base`) e liga o app.
+
+Mudou o `src/db/schema.ts`? Rode `npm run db:generate` e suba o arquivo novo de `drizzle/` junto, para a produção receber a mudança.

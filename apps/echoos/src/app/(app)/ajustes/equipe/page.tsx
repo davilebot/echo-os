@@ -8,9 +8,20 @@ import { departments, memberships, people, roles } from '@/db/schema';
 import { canConfigure } from '@/lib/access';
 import { getMe } from '@/lib/session';
 
-import { PeopleTable, Teams, type PersonRow } from './Equipe';
+import { InactivePeople, NewPersonButton, PeopleTable, Teams, type PersonRow } from './Equipe';
 
 export const metadata = { title: 'Equipe e organograma' };
+
+const PERMS: Array<[string, string, string, string]> = [
+  ['Clientes', 'Todos', 'Os seus', 'Os seus'],
+  ['Valores e mensalidade', 'Vê', 'Vê', 'Não vê'],
+  ['Cadastrar cliente', 'Sim', 'Não', 'Não'],
+  ['Contrato e serviços', 'Edita todos', 'Edita os que é dono', 'Só vê'],
+  ['Tarefas e rotinas', 'Todas', 'As dos seus clientes e as suas', 'As dos seus clientes e as suas'],
+  ['Métricas', 'Tudo, com dinheiro', 'Dos seus clientes, com dinheiro', 'Dos seus clientes, sem dinheiro'],
+  ['Financeiro', 'Sim', 'Não', 'Não'],
+  ['Ajustes, equipe e acessos', 'Sim', 'Não', 'Não'],
+];
 
 const initials = (name: string) => name.split(' ').filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
 
@@ -26,6 +37,10 @@ export default async function EquipePage() {
       .select({
         id: people.id,
         name: people.name,
+        email: people.email,
+        active: people.active,
+        pending: sql<boolean>`${people.passwordHash} is null`,
+        lastLoginAt: people.lastLoginAt,
         roleId: people.roleId,
         role: roles.name,
         departmentId: memberships.departmentId,
@@ -38,12 +53,14 @@ export default async function EquipePage() {
       .innerJoin(roles, eq(roles.id, people.roleId))
       .leftJoin(memberships, and(eq(memberships.personId, people.id), isNull(memberships.endOn)))
       .leftJoin(departments, eq(departments.id, memberships.departmentId))
-      .where(and(eq(people.active, true), eq(people.kind, 'humano')))
+      .where(eq(people.kind, 'humano'))
       .orderBy(asc(people.name)),
     db.select().from(departments).orderBy(asc(departments.name)),
     db.select({ id: roles.id, name: roles.name }).from(roles).orderBy(asc(roles.id)),
   ]);
-  const list: PersonRow[] = rows;
+  const everyone: PersonRow[] = rows.map((r) => ({ ...r, lastLoginAt: r.lastLoginAt ? r.lastLoginAt.toISOString() : null }));
+  const list = everyone.filter((p) => p.active);
+  const inactive = everyone.filter((p) => !p.active);
   const ids = new Set(list.map((p) => p.id));
   const kids = (id: number | null) => list.filter((p) => (id === null ? !p.supervisorId || !ids.has(p.supervisorId) : p.supervisorId === id));
 
@@ -85,11 +102,39 @@ export default async function EquipePage() {
         </section>
 
         <section className="grid gap-4">
-          <div className="px-1">
-            <h2 className="font-display text-[19px] font-semibold tracking-[-0.02em]">Pessoas</h2>
-            <p className="mt-1 text-[13px] text-fg-3">O papel define o que a pessoa enxerga no sistema. Time, cargo e gestor montam o organograma.</p>
+          <div className="flex flex-wrap items-end justify-between gap-4 px-1">
+            <div>
+              <h2 className="font-display text-[19px] font-semibold tracking-[-0.02em]">Pessoas e acessos</h2>
+              <p className="mt-1 text-[13px] text-fg-3">Quem entra no sistema. O papel define o que a pessoa enxerga; time, cargo e gestor montam o organograma.</p>
+            </div>
+            <NewPersonButton teams={teams.map((t) => ({ id: t.id, name: t.name }))} roles={roleList} people={list.map((p) => ({ id: p.id, name: p.name }))} />
           </div>
           <PeopleTable people={list} teams={teams.map((t) => ({ id: t.id, name: t.name }))} roles={roleList} meId={me.id} />
+          {inactive.length ? <InactivePeople people={inactive} /> : null}
+        </section>
+
+        <section className="grid gap-4">
+          <h2 className="px-1 font-display text-[19px] font-semibold tracking-[-0.02em]">O que cada papel pode</h2>
+          <Card padded={false}>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[640px] text-[13.5px]">
+                <thead>
+                  <tr className="text-left text-[11.5px] tracking-[0.08em] text-fg-3 uppercase">
+                    <th className="px-6 py-4 font-medium"> </th>
+                    <th className="px-4 py-4 font-medium">Diretoria</th>
+                    <th className="px-4 py-4 font-medium">Gestor de carteira</th>
+                    <th className="px-6 py-4 font-medium">Comercial</th>
+                  </tr>
+                </thead>
+                <tbody className="[&_td]:border-t [&_td]:border-line-soft [&_td]:px-4 [&_td]:py-3.5 [&_td:first-child]:px-6 [&_td:first-child]:font-medium [&_td:last-child]:px-6">
+                  {PERMS.map(([what, dir, ges, com]) => (
+                    <tr key={what}><td>{what}</td><td>{dir}</td><td className="text-fg-2">{ges}</td><td className="text-fg-2">{com}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+          <p className="px-1 text-[12.5px] text-fg-3">“Os seus clientes” são os que a pessoa é dona, os em que cuida de um serviço ou tem tarefa, e os que recebeu por acesso pontual. Tudo é conferido no servidor a cada clique, então mudar o papel ou desativar vale na hora.</p>
         </section>
 
         <section className="grid gap-4">
