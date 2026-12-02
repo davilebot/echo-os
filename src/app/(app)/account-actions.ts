@@ -7,6 +7,7 @@ import { redirect } from 'next/navigation';
 import { db } from '@/db';
 import { accounts, auditLog, contractChanges, contracts, healthSignals, interactions, organizations, people, taxonomyValues } from '@/db/schema';
 import { canSeeAccount } from '@/lib/access';
+import { syncContractCharges } from '@/lib/finance';
 import { todayISO } from '@/lib/format';
 import { getMe } from '@/lib/session';
 
@@ -112,6 +113,7 @@ export async function updateContract(contractId: number, input: ContractInput & 
     const kind = input.status === 'pausado' ? 'pausa' : input.status === 'encerrado' ? 'encerramento' : 'retomada';
     await db.insert(contractChanges).values({ contractId, kind, effectiveOn: today, authorId: me.id });
   }
+  await syncContractCharges(me.id);
   await db.insert(auditLog).values({ entityType: 'contrato', entityId: contractId, field: 'editado', before: contract.status as never, after: input.status as never, actorId: me.id });
   revalidatePath('/', 'layout');
   return { ok: true };

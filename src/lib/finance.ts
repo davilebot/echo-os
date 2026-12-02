@@ -88,8 +88,40 @@ function amountAt(item: { amountCents: number }, changes: Array<{ effectiveOn: s
  * e mês, então pode rodar a cada abertura de tela. Meses passados nunca são
  * gerados de forma automática, para não inventar cobrança vencida.
  */
+/**
+ * Mantém as cobranças previstas em dia com o contrato. Contrato pausado ou
+ * encerrado: cancela as previstas ainda sem baixa que vencem a partir da data
+ * da pausa ou do encerramento, ou que caem depois do fim da vigência. Contrato
+ * retomado: restaura as que foram canceladas por esse motivo e ainda não
+ * venceram. Pagas nunca mudam. Pode ser chamada logo depois de mudar o
+ * contrato; também roda sozinha a cada abertura do financeiro.
+ */
+export async function syncContractCharges(actorId: number): Promise<void> {
+  const today = todayISO();
+  await db.execute(sql`
+    update ledger_entries e set canceled_at = now(), canceled_by_id = ${actorId},
+      cancel_reason = case when c.status = 'pausado' then 'Contrato pausado' when c.status = 'encerrado' then 'Contrato encerrado' else 'Fora da vigência do contrato' end
+    from contracts c, contract_items i
+    where e.origin = 'contrato' and e.canceled_at is null and e.contract_item_id = i.id and i.contract_id = c.id
+      and not exists (select 1 from settlements s where s.entry_id = e.id and s.reversed_at is null)
+      and (
+        (c.status in ('pausado', 'encerrado') and e.due_on >= coalesce(
+          (select max(x.effective_on) from contract_changes x where x.contract_id = c.id and x.kind in ('pausa', 'encerramento')),
+          c.closed_on, ${today}::date))
+        or (c.status = 'ativo' and e.accrual_month > coalesce(i.end_on, c.end_on, 'infinity'::date))
+      )`);
+  await db.execute(sql`
+    update ledger_entries e set canceled_at = null, canceled_by_id = null, cancel_reason = null
+    from contracts c, contract_items i
+    where e.origin = 'contrato' and e.canceled_at is not null and e.contract_item_id = i.id and i.contract_id = c.id
+      and e.cancel_reason in ('Contrato pausado', 'Contrato encerrado', 'Fora da vigência do contrato')
+      and c.status = 'ativo' and e.due_on >= ${today}::date
+      and e.accrual_month <= coalesce(i.end_on, c.end_on, 'infinity'::date)`);
+}
+
 export async function ensureGenerated(keys: string[], createdById: number): Promise<void> {
   const current = monthKey(todayISO());
+  await syncContractCharges(createdById);
   const months = keys.filter((k) => k >= current);
   if (!months.length) return;
 
