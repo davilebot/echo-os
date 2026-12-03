@@ -1,6 +1,6 @@
 # Subir o EchoOS no Easypanel
 
-O Easypanel puxa o código do GitHub (repositório `davilebot/echohub-workspace`, pasta `apps/echoos`), monta o container pelo `Dockerfile` e, a cada subida, faz sozinho três coisas: atualiza o banco, configura o banco se ele estiver vazio e liga o app. Nenhuma senha fica no código; tudo vai nas variáveis do Easypanel.
+O Easypanel puxa o código do GitHub (repositório `davilebot/echo-os`), monta o container pelo `Dockerfile` e, a cada subida, faz sozinho três coisas: atualiza o banco, configura o banco se ele estiver vazio e liga o app. Nenhuma senha fica no código; tudo vai nas variáveis do Easypanel.
 
 ## No mesmo projeto do EchoEngagement
 
@@ -32,9 +32,9 @@ Cuidados:
 1. No mesmo projeto, **+ Service**, escolha **App**. Nome: `echoos` (não use `app`, que é do Engagement).
 2. Em **Source**, escolha **GitHub** e preencha:
    * Owner: `davilebot`
-   * Repository: `echohub-workspace`
+   * Repository: `echo-os`
    * Branch: `main`
-   * Build Path: `/apps/echoos`
+   * Build Path: `/`
 3. Em **Build**, escolha **Dockerfile** (arquivo `Dockerfile`).
 4. Em **Environment**, cole e ajuste:
 
