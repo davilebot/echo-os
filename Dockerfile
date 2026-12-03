@@ -1,4 +1,4 @@
-# EchoOS. Build a partir desta pasta (apps/echoos) do monorepo.
+# EchoOS. Build a partir da raiz do repositório.
 FROM node:22-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
