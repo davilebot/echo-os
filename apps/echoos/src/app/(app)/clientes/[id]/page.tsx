@@ -560,6 +560,22 @@ function VersionCard({ v, contacts }: { v: IcpVersion; contacts: Array<{ id: num
     >
       {v.reason ? <p className="mb-4 text-[13px] text-fg-3">Motivo: {v.reason}</p> : null}
       <CriteriaView criteria={v.criteria} />
+      {v.examples.length ? (
+        <div className="mt-4 grid gap-3 md:grid-cols-2">
+          {(['entra', 'fica_fora'] as const).map((verdict) => {
+            const list = v.examples.filter((e) => e.verdict === verdict);
+            if (!list.length) return null;
+            return (
+              <div key={verdict}>
+                <h3 className="mb-1.5 text-[12px] font-medium text-fg-3">{verdict === 'entra' ? 'Exemplos que entram' : 'Exemplos que ficam fora'}</h3>
+                <ul className="grid gap-1 text-[13px]">
+                  {list.map((e) => <li key={e.name}><b className="font-medium">{e.name}</b>{e.reason ? <span className="text-fg-3">. {e.reason}</span> : null}</li>)}
+                </ul>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
       {v.contactsPerCompany ? <p className="mt-4 text-[13px]">Até <b>{v.contactsPerCompany}</b> contatos por empresa.</p> : null}
       {v.grayArea ? (
         <div className="mt-4 rounded-inner bg-warn-soft px-4 py-3 text-[13px]">
@@ -592,7 +608,7 @@ async function IcpTab({ id, contacts }: { id: number; contacts: Array<{ id: numb
   const older = history.filter((v) => v.status === 'substituida');
   const suggestions: Record<string, string[]> = {};
   for (const v of values) (suggestions[v.taxonomy] ??= []).push(v.label);
-  const draftView: IcpDraftView | null = draft ? { id: draft.id, reason: draft.reason, grayArea: draft.grayArea, contactsPerCompany: draft.contactsPerCompany, criteria: draft.criteria } : null;
+  const draftView: IcpDraftView | null = draft ? { id: draft.id, reason: draft.reason, grayArea: draft.grayArea, contactsPerCompany: draft.contactsPerCompany, criteria: draft.criteria, examples: draft.examples } : null;
   return (
     <div className="grid gap-4">
       <div className="flex flex-wrap items-center justify-end gap-2">

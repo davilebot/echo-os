@@ -21,6 +21,7 @@ export type IcpDraftView = {
   grayArea: string | null;
   contactsPerCompany: number | null;
   criteria: Array<{ dimension: Dimension; operator: Operator; value: string }>;
+  examples: Array<{ verdict: 'entra' | 'fica_fora'; name: string; reason: string }>;
 };
 
 export function IcpActions({ accountId, hasCurrent, draft, contacts, suggestions }: { accountId: number; hasCurrent: boolean; draft: IcpDraftView | null; contacts: Array<{ id: number; name: string }>; suggestions: Record<string, string[]> }) {
@@ -34,6 +35,7 @@ export function IcpActions({ accountId, hasCurrent, draft, contacts, suggestions
     setOpen(next);
     router.refresh();
   };
+  const examplesOf = (verdict: 'entra' | 'fica_fora') => draft?.examples.filter((e) => e.verdict === verdict).map((e) => (e.reason ? `${e.name}; ${e.reason}` : e.name)).join('\n') ?? '';
   const valuesOf = (d: Dimension, o: Operator) => draft?.criteria.filter((c) => c.dimension === d && c.operator === o).map((c) => c.value).join(', ') ?? '';
 
   return (
@@ -72,7 +74,7 @@ export function IcpActions({ accountId, hasCurrent, draft, contacts, suggestions
                 const criteria: Partial<Record<Dimension, Partial<Record<Operator, string>>>> = {};
                 for (const [d] of DIMS) for (const [o] of OPS) (criteria[d] ??= {})[o] = String(form.get(`${d}.${o}`) ?? '');
                 const n = String(form.get('contactsPerCompany') ?? '').trim();
-                done(await saveIcpDraft(draft.id, { criteria, grayArea: String(form.get('grayArea') ?? ''), contactsPerCompany: n ? Number(n) : null, reason: String(form.get('reason') ?? '') }), 'Rascunho salvo.');
+                done(await saveIcpDraft(draft.id, { criteria, grayArea: String(form.get('grayArea') ?? ''), contactsPerCompany: n ? Number(n) : null, reason: String(form.get('reason') ?? ''), examples: { entra: String(form.get('examples.entra') ?? ''), fica_fora: String(form.get('examples.fica_fora') ?? '') } }), 'Rascunho salvo.');
               })
             }
           >
@@ -89,6 +91,14 @@ export function IcpActions({ accountId, hasCurrent, draft, contacts, suggestions
               </fieldset>
             ))}
             <Label text="Contatos por empresa"><input name="contactsPerCompany" type="number" min={1} max={50} defaultValue={draft.contactsPerCompany ?? ''} className={cx(field, 'sm:w-40')} /></Label>
+            <fieldset className="grid gap-2">
+              <legend className="mb-1 text-[13px] font-semibold">Exemplos</legend>
+              <p className="text-[13px] text-fg-3">Uma empresa por linha, com o motivo depois do ponto e vírgula. Pode ser o nome ou o CNPJ.</p>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <Label text="Entram"><textarea name="examples.entra" rows={4} defaultValue={examplesOf('entra')} placeholder="Empresa X; mesmo perfil dos melhores clientes" className={cx(field, 'h-auto py-2.5 leading-relaxed')} /></Label>
+                <Label text="Ficam fora"><textarea name="examples.fica_fora" rows={4} defaultValue={examplesOf('fica_fora')} placeholder="Empresa Y; já é cliente" className={cx(field, 'h-auto py-2.5 leading-relaxed')} /></Label>
+              </div>
+            </fieldset>
             <Label text="Zona cinzenta: exceções e casos de dúvida"><textarea name="grayArea" rows={3} defaultValue={draft.grayArea ?? ''} className={cx(field, 'h-auto py-2.5 leading-relaxed')} /></Label>
             <Label text="Motivo da mudança"><input name="reason" defaultValue={draft.reason ?? ''} className={field} /></Label>
             <div className="flex justify-end gap-2">

@@ -1,10 +1,10 @@
 'use server';
 
-import { and, eq, inArray, ne } from 'drizzle-orm';
+import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 
 import { db } from '@/db';
-import { accountContacts, auditLog, icpCriteria, icpExamples, icpVersions, taxonomyValues } from '@/db/schema';
+import { accountContacts, auditLog, icpCriteria, icpExamples, icpVersions, organizations, taxonomyValues } from '@/db/schema';
 import { canSeeAccount } from '@/lib/access';
 import { DIMENSIONS, OPERATORS, type Dimension, type Operator } from '@/lib/icp';
 import { getMe } from '@/lib/session';
@@ -55,7 +55,23 @@ export type IcpDraftInput = {
   grayArea: string;
   contactsPerCompany: number | null;
   reason: string;
+  /** Uma empresa por linha: nome ou CNPJ, e o motivo depois de ponto e vírgula. Ausente: não mexe nos exemplos. */
+  examples?: { entra: string; fica_fora: string };
 };
+
+/** "Empresa X; motivo" vira { name, cnpj, reason }. CNPJ com 14 números é reconhecido em qualquer formato. */
+function parseExamples(text: string) {
+  return text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const at = line.indexOf(';');
+      const who = (at < 0 ? line : line.slice(0, at)).trim();
+      const digits = who.replace(/\D/g, '');
+      return { name: who, cnpj: digits.length === 14 && /^[\d./\s-]+$/.test(who) ? digits : null, reason: at < 0 ? '' : line.slice(at + 1).trim() };
+    });
+}
 
 const splitValues = (text: string | undefined) => [...new Set((text ?? '').split(/[,\n;]/).map((v) => v.trim()).filter(Boolean))];
 
@@ -80,6 +96,22 @@ export async function saveIcpDraft(versionId: number, input: IcpDraftInput): Pro
     for (const w of wanted) rows.push({ versionId, dimension: w.dimension, operator: w.operator, valueId: await valueId(w.dimension, w.label) });
     await tx.delete(icpCriteria).where(eq(icpCriteria.versionId, versionId));
     if (rows.length) await tx.insert(icpCriteria).values(rows);
+    if (input.examples) {
+      const wantedExamples = (['entra', 'fica_fora'] as const).flatMap((verdict) => parseExamples(input.examples![verdict]).map((e) => ({ ...e, verdict })));
+      const rowsEx: Array<typeof icpExamples.$inferInsert> = [];
+      for (const e of wantedExamples) {
+        // Acha a empresa pelo CNPJ ou pelo nome; se não existir, cria.
+        const [hit] = await tx
+          .select({ id: organizations.id })
+          .from(organizations)
+          .where(e.cnpj ? eq(organizations.cnpj, e.cnpj) : sql`lower(${organizations.tradeName}) = lower(${e.name})`)
+          .limit(1);
+        const orgId = hit?.id ?? (await tx.insert(organizations).values({ cnpj: e.cnpj, tradeName: e.name }).returning({ id: organizations.id }))[0].id;
+        if (!rowsEx.some((r) => r.organizationId === orgId)) rowsEx.push({ versionId, organizationId: orgId, verdict: e.verdict, reason: e.reason });
+      }
+      await tx.delete(icpExamples).where(eq(icpExamples.versionId, versionId));
+      if (rowsEx.length) await tx.insert(icpExamples).values(rowsEx);
+    }
     await tx.update(icpVersions).set({ grayArea: input.grayArea.trim() || null, contactsPerCompany: input.contactsPerCompany, reason: input.reason.trim() || v.reason }).where(eq(icpVersions.id, versionId));
   });
   revalidatePath(`/clientes/${v.accountId}`);

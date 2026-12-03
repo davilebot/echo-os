@@ -44,6 +44,30 @@ describe('ICP', () => {
     expect((await approveIcp(versionId!, { contactId, approvedOn: '2026-12-01', effectiveOn: '2026-12-02', evidenceUrl: '' })).ok).toBe(false);
   });
 
+  it('exemplos do rascunho: por nome ou CNPJ, com motivo, e seguem para a próxima versão', async () => {
+    await actAs(LUIZ);
+    const horizonte = await accountIdByName('Horizonte Estúdio');
+    const { versionId } = await openIcpDraft(horizonte, 'Exemplos novos');
+    const examples = { entra: 'Metalúrgica Exemplo; mesmo perfil dos melhores clientes\n12.345.678/0001-95; indicada pelo cliente', fica_fora: 'Varejo Qualquer; já é cliente\nmetalúrgica exemplo; repetida, ignora' };
+    expect(await saveIcpDraft(versionId!, { ...empty, criteria: { segmento: { incluir: 'Software' } }, examples })).toEqual({ ok: true });
+    // Salvar de novo com o mesmo texto não duplica nada.
+    expect(await saveIcpDraft(versionId!, { ...empty, criteria: { segmento: { incluir: 'Software' } }, examples })).toEqual({ ok: true });
+    const [draft] = await icpHistory(horizonte);
+    expect(draft.examples).toEqual([
+      { verdict: 'entra', name: 'Metalúrgica Exemplo', cnpj: null, reason: 'mesmo perfil dos melhores clientes' },
+      { verdict: 'entra', name: '12.345.678/0001-95', cnpj: '12345678000195', reason: 'indicada pelo cliente' },
+      { verdict: 'fica_fora', name: 'Varejo Qualquer', cnpj: null, reason: 'já é cliente' },
+    ]);
+    // Salvar sem mexer nos exemplos mantém os que estão lá.
+    await saveIcpDraft(versionId!, { ...empty, criteria: { segmento: { incluir: 'Software' } } });
+    expect((await icpHistory(horizonte))[0].examples).toHaveLength(3);
+    await approveIcp(versionId!, { contactId: await contactOf(horizonte), approvedOn: '2026-12-01', effectiveOn: '2026-12-01', evidenceUrl: '' });
+    const next = await openIcpDraft(horizonte, 'Próxima');
+    const [nextDraft] = await icpHistory(horizonte);
+    expect(nextDraft.id).toBe(next.versionId);
+    expect(nextDraft.examples.map((e) => e.name)).toEqual(['Metalúrgica Exemplo', '12.345.678/0001-95', 'Varejo Qualquer']);
+  });
+
   it('a versão de uma data é a que estava em uso naquele dia', async () => {
     await actAs(LUIZ);
     const horizonte = await accountIdByName('Horizonte Estúdio');

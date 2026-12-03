@@ -3,7 +3,7 @@ import 'server-only';
 import { and, asc, desc, eq, inArray, isNotNull, lte, ne } from 'drizzle-orm';
 
 import { db } from '@/db';
-import { icpCriteria, icpVersions, taxonomyValues } from '@/db/schema';
+import { icpCriteria, icpExamples, icpVersions, organizations, taxonomyValues } from '@/db/schema';
 
 export type Dimension = 'segmento' | 'regiao' | 'porte' | 'cargo' | 'area' | 'senioridade';
 export type Operator = 'incluir' | 'excluir' | 'obrigatorio';
@@ -45,7 +45,19 @@ export async function icpHistory(accountId: number) {
         .where(inArray(icpCriteria.versionId, versions.map((v) => v.id)))
         .orderBy(asc(taxonomyValues.label))
     : [];
-  const withCriteria = versions.map((v) => ({ ...v, criteria: rows.filter((r) => r.versionId === v.id).map(({ dimension, operator, value }) => ({ dimension, operator, value })) }));
+  const examples = versions.length
+    ? await db
+        .select({ versionId: icpExamples.versionId, verdict: icpExamples.verdict, reason: icpExamples.reason, name: organizations.tradeName, cnpj: organizations.cnpj })
+        .from(icpExamples)
+        .innerJoin(organizations, eq(organizations.id, icpExamples.organizationId))
+        .where(inArray(icpExamples.versionId, versions.map((v) => v.id)))
+        .orderBy(asc(icpExamples.id))
+    : [];
+  const withCriteria = versions.map((v) => ({
+    ...v,
+    criteria: rows.filter((r) => r.versionId === v.id).map(({ dimension, operator, value }) => ({ dimension, operator, value })),
+    examples: examples.filter((e) => e.versionId === v.id).map(({ verdict, reason, name, cnpj }) => ({ verdict, reason, name, cnpj })),
+  }));
   // Cada versão aprovada comparada com a aprovada anterior; o rascunho, com a vigente.
   return withCriteria.map((v) => {
     const previous = withCriteria.find((p) => p.number < v.number && p.status !== 'rascunho');
