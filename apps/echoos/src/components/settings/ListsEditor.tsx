@@ -49,16 +49,27 @@ export type EditableList = {
 
 type Result = { ok: true } | { ok: false; error: string };
 
-const FIXED_NOTE: Record<FixedList, { tagHeader: string; note: string }> = {
+/** O que cada tipo de lista deixa fazer. As de tarefa têm regra no código, então são mais travadas. */
+const RULES: Record<EditableList['kind'], { add: boolean; reorder: boolean; toggle: boolean; tagHeader?: string; note?: string }> = {
+  taxonomia: { add: true, reorder: true, toggle: true },
   status: {
+    add: false,
+    reorder: true,
+    toggle: false,
     tagHeader: 'Comportamento',
     note: 'O sistema usa o comportamento de cada status (aberta, parada, concluída) para prazos, painéis e rotinas. Por isso dá para renomear e reordenar, mas não criar nem desativar.',
   },
   prioridade: {
+    add: false,
+    reorder: true,
+    toggle: false,
     tagHeader: 'Cor',
     note: 'A ordem define o que é mais urgente nas ordenações. Dá para renomear e reordenar; a cor e a quantidade ficam fixas.',
   },
   tipo_tarefa: {
+    add: true,
+    reorder: false,
+    toggle: false,
     tagHeader: 'Uso',
     note: 'Dá para criar tipos e renomear todos. Os marcados como "Usado pela rotina" são os que o editor de rotinas cria sozinho.',
   },
@@ -167,10 +178,7 @@ function ListTable({ list, run }: { list: EditableList; run: (action: () => Prom
   const [editing, setEditing] = useState(false);
   useEffect(() => setOrder(list.values), [list.values]);
 
-  const fixed = list.kind === 'taxonomia' ? null : FIXED_NOTE[list.kind];
-  const canAdd = list.kind === 'taxonomia' || list.kind === 'tipo_tarefa';
-  const canReorder = list.kind !== 'tipo_tarefa';
-  const canToggle = list.kind === 'taxonomia';
+  const rules = RULES[list.kind];
   const inactive = order.filter((v) => !v.active).length;
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
@@ -216,7 +224,7 @@ function ListTable({ list, run }: { list: EditableList; run: (action: () => Prom
               ) : null}
             </div>
             {list.description ? <p className="text-[13px] text-fg-3">{list.description}</p> : null}
-            {fixed ? <p className="text-[12.5px] text-fg-3">{fixed.note}</p> : null}
+            {rules.note ? <p className="text-[12.5px] text-fg-3">{rules.note}</p> : null}
           </>
         )}
       </header>
@@ -228,9 +236,9 @@ function ListTable({ list, run }: { list: EditableList; run: (action: () => Prom
               <tr>
                 <th className="w-9 py-2 pl-3 font-medium"><span className="sr-only">Ordem</span></th>
                 <th className="py-2 pr-2 font-medium">Valor</th>
-                {fixed ? <th className="w-44 px-2 py-2 font-medium">{fixed.tagHeader}</th> : null}
+                {rules.tagHeader ? <th className="w-44 px-2 py-2 font-medium">{rules.tagHeader}</th> : null}
                 <th className="w-24 px-2 py-2 text-right font-medium">Em uso</th>
-                {canToggle ? <th className="w-28 px-2 py-2 font-medium">Situação</th> : null}
+                {rules.toggle ? <th className="w-28 px-2 py-2 font-medium">Situação</th> : null}
                 <th className="w-12 py-2 pr-3"><span className="sr-only">Ações</span></th>
               </tr>
             </thead>
@@ -240,9 +248,9 @@ function ListTable({ list, run }: { list: EditableList; run: (action: () => Prom
                   <Row
                     key={v.id}
                     value={v}
-                    showTag={!!fixed}
-                    canReorder={canReorder}
-                    canToggle={canToggle}
+                    showTag={!!rules.tagHeader}
+                    canReorder={rules.reorder}
+                    canToggle={rules.toggle}
                     onRename={(label) => rename(v.id, label)}
                     onToggle={() => run(() => setListValueActive(v.id, !v.active), v.active ? `"${v.label}" desativado. Some dos formulários e continua nos registros antigos.` : `"${v.label}" ativo de novo.`)}
                     onDelete={() => run(() => deleteListValue(v.id), `"${v.label}" excluído.`)}
@@ -261,7 +269,7 @@ function ListTable({ list, run }: { list: EditableList; run: (action: () => Prom
         </div>
       </DndContext>
 
-      {canAdd ? <AddRow placeholder={list.kind === 'tipo_tarefa' ? 'Novo tipo de tarefa' : `Novo valor em ${list.name}`} onAdd={add} /> : null}
+      {rules.add ? <AddRow placeholder={list.kind === 'tipo_tarefa' ? 'Novo tipo de tarefa' : `Novo valor em ${list.name}`} onAdd={add} /> : null}
     </section>
   );
 }

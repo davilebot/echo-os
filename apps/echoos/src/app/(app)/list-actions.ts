@@ -1,6 +1,6 @@
 'use server';
 
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 
 import { db } from '@/db';
@@ -34,7 +34,11 @@ const done = (): Result => {
   revalidatePath('/', 'layout');
   return { ok: true };
 };
-const duplicate = (e: unknown) => (e as { code?: string })?.code === '23505' || String((e as { cause?: { code?: string } })?.cause?.code) === '23505';
+/** Violação de índice único (o Drizzle embrulha o erro do Postgres em `cause`). */
+const duplicate = (e: unknown) => {
+  const err = e as { code?: string; cause?: { code?: string } };
+  return (err.cause?.code ?? err.code) === '23505';
+};
 
 /* ---------------------------------------------------------------------------
    Valores das listas livres e das de sistema (taxonomias)
@@ -185,10 +189,9 @@ export async function addTaskType(label: string): Promise<Result> {
   const name = clean(label);
   if (!name) return { ok: false, error: 'Escreva o nome do tipo.' };
   const [base] = await db.select().from(taskTypes).where(eq(taskTypes.key, 'tarefa'));
-  const [fallback] = base ? [base] : await db.select().from(taskTypes).orderBy(asc(taskTypes.id)).limit(1);
-  if (!fallback) return { ok: false, error: 'Cadastre os status de tarefa antes.' };
+  if (!base) return { ok: false, error: 'Falta o tipo "Tarefa" no banco.' };
   try {
-    const [row] = await db.insert(taskTypes).values({ name, schemeId: fallback.schemeId, icon: 'tarefa' }).returning();
+    const [row] = await db.insert(taskTypes).values({ name, schemeId: base.schemeId, icon: 'tarefa' }).returning();
     await db.insert(auditLog).values({ entityType: 'lista', entityId: row.id, field: 'tipo_tarefa_criado', after: name as never, actorId: me.id });
   } catch (e) {
     if (duplicate(e)) return { ok: false, error: `O tipo "${name}" já existe.` };
