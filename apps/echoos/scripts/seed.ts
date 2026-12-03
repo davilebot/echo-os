@@ -12,6 +12,7 @@ import postgres from 'postgres';
 import bcrypt from 'bcryptjs';
 
 import * as s from '../src/db/schema';
+import { SYSTEM_LISTS } from '../src/lib/lists';
 import { advanceRoutine, provisionItem } from '../src/lib/routine-engine';
 
 const sql = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
@@ -114,7 +115,8 @@ async function main() {
   );
   void dFin;
 
-  /* Taxonomias */
+  /* Taxonomias: primeiro as listas, depois os valores de cada uma */
+  await db.insert(s.taxonomies).values(SYSTEM_LISTS.map(({ key, name, description }, position) => ({ key, name, description, system: true, position }))).onConflictDoNothing();
   const tax = async (taxonomy: s.TaxonomyKey, labels: string[]) =>
     Object.fromEntries((await db.insert(s.taxonomyValues).values(labels.map((label, position) => ({ taxonomy, label, position }))).returning()).map((row) => [row.label, row.id]));
   const seg = await tax('segmento', ['Tecnologia B2B', 'Software para empresas', 'Indústria', 'Serviços profissionais', 'Varejo ao consumidor', 'Saúde', 'Logística', 'Educação']);
@@ -186,12 +188,12 @@ async function main() {
       await db
         .insert(s.taskTypes)
         .values([
-          { name: 'Tarefa', icon: 'tarefa', schemeId: scheme.id },
+          { name: 'Tarefa', key: 'tarefa', icon: 'tarefa', schemeId: scheme.id },
           { name: 'Reunião', icon: 'reuniao', schemeId: scheme.id },
           { name: 'Entrega de lista', icon: 'envios', schemeId: scheme.id, requiresEvidence: true, deliveryTypeId: dtList.id },
           { name: 'Sessão de treinamento', icon: 'pessoas', schemeId: scheme.id, deliveryTypeId: dtSession.id },
           { name: 'Contato com o cliente', icon: 'conversas', schemeId: scheme.id },
-          { name: 'Decisão', icon: 'setas', schemeId: scheme.id },
+          { name: 'Decisão', key: 'decisao', icon: 'setas', schemeId: scheme.id },
         ])
         .returning()
     ).map((row) => [row.name, row.id]),
