@@ -35,6 +35,7 @@ export async function searchEverything(query: string, kinds?: SearchHit['kind'][
           .where(
             and(
               ilike(pages.title, q),
+              isNull(pages.archivedAt),
               or(isNull(environments.kind), sql`${environments.kind} <> 'pessoal'`, eq(environments.ownerId, me.id)),
               or(isNull(pages.entityType), sql`${pages.entityType} <> 'conta'`, accountIds === 'all' ? sql`true` : accountIds.length ? inArray(pages.entityId, accountIds) : sql`false`),
             ),

@@ -744,6 +744,8 @@ export const environments = pgTable('environments', {
   kind: text('kind').$type<'pessoal' | 'departamento' | 'empresa'>().notNull(),
   ownerId: integer('owner_id').references(() => people.id),
   departmentId: integer('department_id').references(() => departments.id),
+  /** Ordem na lista de áreas do Conhecimento. */
+  position: integer('position').notNull().default(0),
 });
 
 export type PageKind = 'documento' | 'processo' | 'playbook' | 'ata' | 'decisao' | 'skill' | 'nota' | 'diario';
@@ -767,6 +769,8 @@ export const pages = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
     updatedById: integer('updated_by_id').references(() => people.id),
     revision: integer('revision').notNull().default(1),
+    /** Arquivada some das listas e da busca, mas continua de pé (e pode voltar). */
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
     createdAt: created(),
   },
   (t) => [index('pages_entity').on(t.entityType, t.entityId)],

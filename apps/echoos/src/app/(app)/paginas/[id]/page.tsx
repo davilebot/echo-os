@@ -1,15 +1,16 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, or, sql } from 'drizzle-orm';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 
 import { savePage } from '@/app/(app)/task-actions';
 import { BlockEditor } from '@/components/editor/BlockEditor';
-import { Badge } from '@/components/ui';
 import { db } from '@/db';
 import { accounts, environments, mentions, organizations, pages, people, tasks } from '@/db/schema';
 import { canSeePage } from '@/lib/access';
+import { areaName, type Area } from '@/lib/knowledge';
 import { relativeTime } from '@/lib/format';
 import { getMe } from '@/lib/session';
+import { PageMenu, PageProperties } from './PageProperties';
 import { TitleInput } from './TitleInput';
 
 export default async function PaginaPage({ params }: { params: Promise<{ id: string }> }) {
@@ -30,22 +31,49 @@ export default async function PaginaPage({ params }: { params: Promise<{ id: str
     ids(back, 'tarefa').length ? db.select({ id: tasks.id, label: tasks.title }).from(tasks).where(inArray(tasks.id, ids(back, 'tarefa'))) : [],
     ids(out, 'conta').length ? db.select({ id: accounts.id, label: organizations.tradeName }).from(accounts).innerJoin(organizations, eq(organizations.id, accounts.organizationId)).where(inArray(accounts.id, ids(out, 'conta'))) : [],
   ]);
+  const areaRows = await db
+    .select()
+    .from(environments)
+    .where(or(sql`${environments.kind} <> 'pessoal'`, eq(environments.ownerId, me.id)))
+    .orderBy(asc(environments.position), asc(environments.id));
+  const areas: Area[] = areaRows.map((e) => ({ id: e.id, name: areaName(e), kind: e.kind }));
   const [client] = page.entityType === 'conta' && page.entityId ? await db.select({ id: accounts.id, name: organizations.tradeName }).from(accounts).innerJoin(organizations, eq(organizations.id, accounts.organizationId)).where(eq(accounts.id, page.entityId)) : [];
 
   return (
-    <div className="mx-auto grid w-full max-w-[760px] gap-8 px-5 pt-10 pb-36 md:px-12">
-      <nav className="flex items-center gap-1.5 text-[12.5px] text-fg-3">
-        {client ? <Link href={`/clientes/${client.id}`} className="hover:text-fg">{client.name}</Link> : <Link href="/conhecimento" className="hover:text-fg">Conhecimento</Link>}
-        {row.env ? <span>/ {row.env.kind === 'pessoal' ? 'Pessoal' : row.env.name}</span> : null}
-      </nav>
-      <div className="grid gap-3">
+    <div className="mx-auto grid w-full max-w-[760px] gap-6 px-5 pt-10 pb-36 md:px-12">
+      <div className="flex items-center gap-3">
+        <nav aria-label="Trilha" className="flex min-w-0 flex-1 items-center gap-1.5 text-[12.5px] text-fg-3">
+          {client ? (
+            <Link href={`/clientes/${client.id}`} className="hover:text-fg">
+              {client.name}
+            </Link>
+          ) : (
+            <>
+              <Link href="/conhecimento" className="hover:text-fg">
+                Conhecimento
+              </Link>
+              {row.env ? (
+                <>
+                  <span aria-hidden>/</span>
+                  <Link href={`/conhecimento?area=${row.env.id}`} className="truncate hover:text-fg">
+                    {areaName(row.env)}
+                  </Link>
+                </>
+              ) : null}
+            </>
+          )}
+        </nav>
+        <PageMenu page={{ id: page.id, title: page.title, archived: Boolean(page.archivedAt) }} />
+      </div>
+      <div className="grid gap-4">
         <TitleInput id={page.id} title={page.title} />
-        <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-fg-3">
-          <Badge>{page.kind}</Badge>
-          {page.status !== 'vigente' ? <Badge tone="amber">{page.status}</Badge> : null}
-          {row.owner ? <span>Dono: {row.owner}</span> : null}
-          <span>· editada {relativeTime(page.updatedAt)}</span>
-        </div>
+        <PageProperties
+          page={{ id: page.id, title: page.title, kind: page.kind, status: page.status, areaId: page.environmentId, archived: Boolean(page.archivedAt) }}
+          areas={areas}
+          owner={row.owner}
+          edited={relativeTime(page.updatedAt)}
+          clientBound={Boolean(client)}
+        />
       </div>
       <BlockEditor initial={page.content} onSave={savePage.bind(null, page.id)} className="min-h-[40vh] text-[15px]" />
       {backPages.length || backTasks.length || outAccounts.length ? (
