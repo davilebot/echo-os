@@ -11,7 +11,9 @@
     "db:seed": "tsx --env-file=.env.local scripts/seed.ts",
     "db:migrate": "tsx --env-file=.env.local scripts/migrate.ts",
     "db:generate": "drizzle-kit generate",
-    "start:prod": "tsx scripts/migrate.ts && SEED_MODE=base tsx scripts/seed.ts && next start -p ${PORT:-3000}"
+    "start:prod": "tsx scripts/migrate.ts && SEED_MODE=base tsx scripts/seed.ts && next start -p ${PORT:-3000}",
+    "test": "vitest run",
+    "test:watch": "vitest"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
@@ -41,6 +43,7 @@
     "drizzle-kit": "^0.31.4",
     "tailwindcss": "^4.1.13",
     "tsx": "^4.20.5",
-    "typescript": "^5.9.2"
+    "typescript": "^5.9.2",
+    "vitest": "^3.2.7"
   }
 }
