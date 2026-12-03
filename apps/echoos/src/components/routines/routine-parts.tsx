@@ -19,7 +19,22 @@ export type EditorStep = {
   jumpToStepId: number | null;
   endsOnboarding: boolean;
   checklist: Array<{ text: string; required: boolean }>;
+  parallel: boolean;
+  cadence: 'apos_conclusao' | 'mesmo_dia' | 'apos_primeira_entrega';
 };
+
+export const CADENCE: Record<EditorStep['cadence'], string> = {
+  apos_conclusao: 'Depois que o ciclo fecha',
+  mesmo_dia: 'Todo mês, no mesmo dia',
+  apos_primeira_entrega: 'Depois da primeira parcial',
+};
+
+/** Como o "repetir" aparece em uma linha. */
+export function repeatLabel(st: EditorStep) {
+  if (st.cadence === 'mesmo_dia') return 'todo mês, no mesmo dia';
+  if (st.cadence === 'apos_primeira_entrega') return `${days(st.delayDays)} depois da primeira parcial`;
+  return `depois de ${days(st.delayDays)}`;
+}
 export type Option = { id: number; name: string };
 export type Result = { ok: true } | { ok: false; error: string };
 export type Run = (action: () => Promise<Result>) => void;
@@ -41,8 +56,13 @@ export function previewDates(steps: EditorStep[]) {
   let offset = 0;
   for (const [i, st] of steps.entries()) {
     if (st.kind === 'repetir') {
-      out.push({ id: st.id, n: i + 1, title: `Próximo ciclo volta ao passo ${steps.findIndex((x) => x.id === st.jumpToStepId) + 1 || 1}`, date: addDays(date, st.delayDays), offset: offset + st.delayDays, kind: st.kind });
+      const wait = st.cadence === 'mesmo_dia' ? 30 : st.delayDays;
+      out.push({ id: st.id, n: i + 1, title: `Próximo ciclo volta ao passo ${steps.findIndex((x) => x.id === st.jumpToStepId) + 1 || 1} (${repeatLabel(st)})`, date: addDays(date, wait), offset: offset + wait, kind: st.kind });
       break;
+    }
+    if (st.parallel) {
+      out.push({ id: st.id, n: i + 1, title: `${st.title} (em paralelo)`, date: addDays(date, st.delayDays), offset: offset + st.delayDays, kind: st.kind });
+      continue;
     }
     date = addDays(date, st.delayDays);
     offset += st.delayDays;
@@ -83,10 +103,27 @@ export function StepForm({ st, index, steps, types, people, who, run }: { st: Ed
           <input key={`t${st.id}${st.title}`} defaultValue={st.title} onBlur={(e) => e.target.value !== st.title && run(() => updateStep(st.id, { title: e.target.value }))} className={field} />
         </label>
       ) : null}
+      {st.kind === 'repetir' ? (
+        <label className="grid gap-2">
+          <span className="text-[12.5px] text-fg-3">Quando começa o próximo ciclo</span>
+          <select value={st.cadence} onChange={(e) => run(() => updateStep(st.id, { cadence: e.target.value as EditorStep['cadence'] }))} className={field}>
+            {Object.entries(CADENCE).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+          <span className="text-[12px] text-fg-4">
+            {st.cadence === 'mesmo_dia'
+              ? 'O passo para onde volta vence no mesmo dia do mês seguinte, mesmo se o anterior atrasou.'
+              : st.cadence === 'apos_primeira_entrega'
+                ? 'A primeira parcial registrada no passo para onde volta já abre o próximo ciclo, sem esperar o saldo fechar.'
+                : 'O próximo ciclo começa quando este fecha.'}
+          </span>
+        </label>
+      ) : null}
+      {st.kind === 'repetir' && st.cadence === 'mesmo_dia' ? null : (
       <label className="grid gap-2">
-        <span className="text-[12.5px] text-fg-3">{st.kind === 'repetir' ? 'Espera antes do próximo ciclo, em dias' : `Prazo, em dias depois ${prev}`}</span>
+        <span className="text-[12.5px] text-fg-3">{st.kind === 'repetir' ? 'Espera antes do próximo ciclo, em dias' : st.parallel ? 'Prazo, em dias depois do mesmo ponto que o passo anterior' : `Prazo, em dias depois ${prev}`}</span>
         <input key={`d${st.id}${st.delayDays}`} type="number" min={0} max={365} defaultValue={st.delayDays} onBlur={(e) => Number(e.target.value) !== st.delayDays && run(() => updateStep(st.id, { delayDays: Number(e.target.value) }))} className={field} />
       </label>
+      )}
       {st.kind === 'passo' ? (
         <label className="grid gap-2">
           <span className="text-[12.5px] text-fg-3">Tipo</span>
@@ -117,6 +154,15 @@ export function StepForm({ st, index, steps, types, people, who, run }: { st: Ed
             <option value="titular">O {who}</option>
             {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
+        </label>
+      ) : null}
+      {st.kind === 'passo' && index > 0 ? (
+        <label className="flex items-start gap-2.5">
+          <input type="checkbox" checked={st.parallel} onChange={(e) => run(() => updateStep(st.id, { parallel: e.target.checked }))} className="mt-0.5 size-4 accent-[var(--pri)]" />
+          <span>
+            Em paralelo com o passo anterior
+            <span className="block text-[12px] text-fg-4">Começa do mesmo ponto e a rotina segue sem esperar este passo.</span>
+          </span>
         </label>
       ) : null}
       {st.kind === 'passo' ? (

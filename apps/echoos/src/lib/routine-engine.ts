@@ -79,6 +79,8 @@ async function generateFrom(db: DB, project: typeof s.projects.$inferSelect, ste
     if (prev) await db.insert(s.taskDependencies).values({ beforeId: prev, afterId: task.id, lagDays: step.delayDays });
     created.push(task.id);
     if (step.kind === 'decisao') break;
+    // Em paralelo: sai do mesmo ponto e não segura a rotina, então a sequência continua do anterior.
+    if (step.parallel) continue;
     prev = task.id;
     date = due;
   }
@@ -91,6 +93,49 @@ export async function startRoutine(db: DB, projectId: number, templateId: number
   const steps = await stepsOf(db, templateId);
   if (!project || !steps.length) return [];
   return generateFrom(db, project, steps, 0, startOn, null, 1, actorId);
+}
+
+/** Mesmo dia do mês seguinte; em mês mais curto, o último dia dele. */
+export function nextMonthSameDay(iso: string) {
+  const [y, m, d] = iso.split('-').map(Number);
+  const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(y, m, Math.min(d, last))).toISOString().slice(0, 10);
+}
+
+async function occurrenceExists(db: DB, projectId: number, stepId: number, occurrence: number) {
+  const [row] = await db.select({ id: s.tasks.id }).from(s.tasks).where(and(eq(s.tasks.projectId, projectId), eq(s.tasks.templateStepId, stepId), eq(s.tasks.occurrence, occurrence))).limit(1);
+  return Boolean(row);
+}
+
+/**
+ * De onde conta o próximo ciclo, pela cadência do "repetir". O resultado é a
+ * base: o primeiro passo do ciclo vence em base + prazo dele.
+ */
+async function cycleBase(db: DB, projectId: number, repeat: Step, first: Step, occurrence: number, today: string) {
+  if (repeat.cadence === 'mesmo_dia') {
+    const [prev] = await db.select({ dueOn: s.tasks.dueOn }).from(s.tasks).where(and(eq(s.tasks.projectId, projectId), eq(s.tasks.templateStepId, first.id), eq(s.tasks.occurrence, occurrence))).limit(1);
+    if (prev?.dueOn) return addDays(nextMonthSameDay(prev.dueOn), -first.delayDays);
+  }
+  return addDays(today, repeat.delayDays);
+}
+
+/**
+ * Cadência "após a primeira parcial": a primeira entrega registrada numa tarefa
+ * abre o próximo ciclo, N dias depois dela, sem esperar o saldo fechar. Rodar de
+ * novo não cria nada (o ciclo seguinte já existe).
+ */
+export async function openCycleOnFirstDelivery(db: DB, taskId: number, deliveredOn: string, actorId: number) {
+  const [task] = await db.select().from(s.tasks).where(eq(s.tasks.id, taskId));
+  if (!task?.templateStepId) return [];
+  const [own] = await db.select({ templateId: s.templateSteps.templateId }).from(s.templateSteps).where(eq(s.templateSteps.id, task.templateStepId));
+  const steps = await stepsOf(db, own.templateId);
+  const repeat = steps.find((st) => st.kind === 'repetir' && st.cadence === 'apos_primeira_entrega' && st.jumpToStepId === task.templateStepId);
+  if (!repeat) return [];
+  const [project] = await db.select().from(s.projects).where(eq(s.projects.id, task.projectId));
+  const target = steps.findIndex((st) => st.id === task.templateStepId);
+  if (await occurrenceExists(db, project.id, task.templateStepId, task.occurrence + 1)) return [];
+  // Sem ligação com a tarefa atual: concluir a lista depois não mexe no prazo do novo ciclo.
+  return generateFrom(db, project, steps, target, addDays(deliveredOn, repeat.delayDays), null, task.occurrence + 1, actorId);
 }
 
 /**
@@ -114,8 +159,16 @@ export async function advanceRoutine(db: DB, taskId: number, actorId: number, to
     await db.update(s.contractItems).set({ phase: 'ongoing' }).where(and(eq(s.contractItems.id, project.contractItemId), eq(s.contractItems.phase, 'onboarding')));
   }
 
-  // Já existe sucessora prevista: a liberação de prazos cuida dela.
-  const [next] = await db.select({ id: s.taskDependencies.id }).from(s.taskDependencies).where(eq(s.taskDependencies.beforeId, taskId));
+  // Passo em paralelo é um ramo: termina nele, a rotina segue pelo caminho principal.
+  if (step.parallel) return [];
+
+  // Já existe sucessora prevista no caminho principal: a liberação de prazos cuida dela.
+  const [next] = await db
+    .select({ id: s.taskDependencies.id })
+    .from(s.taskDependencies)
+    .innerJoin(s.tasks, eq(s.tasks.id, s.taskDependencies.afterId))
+    .leftJoin(s.templateSteps, eq(s.templateSteps.id, s.tasks.templateStepId))
+    .where(and(eq(s.taskDependencies.beforeId, taskId), sql`coalesce(${s.templateSteps.parallel}, false) = false`));
   if (next) return [];
 
   let target = index + 1;
@@ -124,14 +177,19 @@ export async function advanceRoutine(db: DB, taskId: number, actorId: number, to
   if (step.kind === 'decisao' && task.answer === 'nao') {
     if (!step.jumpToStepId) return [];
     target = steps.findIndex((st) => st.id === step.jumpToStepId);
+  } else {
+    // Os ramos em paralelo deste passo já nasceram com ele.
+    while (steps[target]?.parallel) target++;
   }
   const after = steps[target];
   if (!after) return [];
   if (after.kind === 'repetir') {
     if (!after.jumpToStepId) return [];
     target = steps.findIndex((st) => st.id === after.jumpToStepId);
+    if (target < 0) return [];
     occurrence += 1;
-    base = addDays(today, after.delayDays);
+    if (await occurrenceExists(db, project.id, steps[target].id, occurrence)) return [];
+    base = await cycleBase(db, project.id, after, steps[target], task.occurrence, today);
   }
   if (target < 0) return [];
   return generateFrom(db, project, steps, target, base, task.id, occurrence, actorId);

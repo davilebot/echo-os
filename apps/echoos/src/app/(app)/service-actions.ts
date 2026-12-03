@@ -5,7 +5,7 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 
 import { db } from '@/db';
-import { accounts, auditLog, contractItems, memberships, people, contracts, projectTemplates, projects, services, statuses, taskTypes, tasks, templateSteps, type Billing, type RoutineAudience, type StepKind } from '@/db/schema';
+import { accounts, auditLog, contractItems, memberships, people, contracts, projectTemplates, projects, services, statuses, taskTypes, tasks, templateSteps, type Billing, type Cadence, type RoutineAudience, type StepKind } from '@/db/schema';
 import { canConfigure } from '@/lib/access';
 import { provisionItem } from '@/lib/routine-engine';
 import { getMe } from '@/lib/session';
@@ -152,10 +152,11 @@ export async function addStep(routineId: number, afterPosition: number, kind: St
   return { ok: true };
 }
 
-export async function updateStep(stepId: number, patch: { title?: string; delayDays?: number; taskTypeId?: number | null; assignee?: 'titular' | 'pessoa'; assigneeId?: number | null; jumpToStepId?: number | null; endsOnboarding?: boolean; checklist?: Array<{ text: string; required: boolean }> }): Promise<Result> {
+export async function updateStep(stepId: number, patch: { title?: string; delayDays?: number; taskTypeId?: number | null; assignee?: 'titular' | 'pessoa'; assigneeId?: number | null; jumpToStepId?: number | null; endsOnboarding?: boolean; checklist?: Array<{ text: string; required: boolean }>; parallel?: boolean; cadence?: Cadence }): Promise<Result> {
   await admin();
   if (patch.title !== undefined && !patch.title.trim()) return { ok: false, error: 'Dê um nome ao passo.' };
   if (patch.delayDays !== undefined && (patch.delayDays < 0 || patch.delayDays > 365)) return { ok: false, error: 'Prazo entre 0 e 365 dias.' };
+  if (patch.cadence !== undefined && !['apos_conclusao', 'mesmo_dia', 'apos_primeira_entrega'].includes(patch.cadence)) return { ok: false, error: 'Cadência inválida.' };
   if (patch.jumpToStepId) {
     const both = await db.select({ templateId: templateSteps.templateId }).from(templateSteps).where(inArray(templateSteps.id, [stepId, patch.jumpToStepId]));
     if (both.length !== 2 || both[0].templateId !== both[1].templateId) return { ok: false, error: 'O destino precisa ser um passo desta rotina.' };

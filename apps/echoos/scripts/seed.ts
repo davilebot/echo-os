@@ -241,12 +241,12 @@ async function main() {
     .returning();
 
   /* Rotinas dos serviços: a do responsável e, quando faz sentido, a do gestor dele */
-  type StepIn = { kind?: s.StepKind; type?: string; title: string; delay: number; jump?: number; ends?: boolean; checklist?: Array<{ text: string; required: boolean }>; page?: number };
+  type StepIn = { kind?: s.StepKind; type?: string; title: string; delay: number; jump?: number; ends?: boolean; parallel?: boolean; checklist?: Array<{ text: string; required: boolean }>; page?: number };
   const routine = async (serviceId: number, audience: s.RoutineAudience, name: string, list: StepIn[]) => {
     const [r] = await db.insert(s.projectTemplates).values({ serviceId, audience, name }).returning();
     const rows = await db
       .insert(s.templateSteps)
-      .values(list.map((st, position) => ({ templateId: r.id, position, kind: st.kind ?? 'passo', taskTypeId: st.kind === 'repetir' ? null : tt[st.kind === 'decisao' ? 'Decisão' : st.type ?? 'Tarefa'], title: st.title, delayDays: st.delay, endsOnboarding: st.ends ?? false, checklist: st.checklist ?? [], instructionsPageId: st.page ?? null })))
+      .values(list.map((st, position) => ({ templateId: r.id, position, kind: st.kind ?? 'passo', taskTypeId: st.kind === 'repetir' ? null : tt[st.kind === 'decisao' ? 'Decisão' : st.type ?? 'Tarefa'], title: st.title, delayDays: st.delay, endsOnboarding: st.ends ?? false, parallel: st.parallel ?? false, checklist: st.checklist ?? [], instructionsPageId: st.page ?? null })))
       .returning();
     for (const [i, st] of list.entries()) if (st.jump !== undefined) await db.update(s.templateSteps).set({ jumpToStepId: rows[st.jump].id }).where(eq(s.templateSteps.id, rows[i].id));
     return r;
@@ -272,8 +272,8 @@ async function main() {
   await routine(svTrein.id, 'responsavel', 'Sessões de treinamento', [
     { type: 'Reunião', title: 'Preparar a pauta com o cliente', delay: 2 },
     { type: 'Sessão de treinamento', title: 'Realizar a sessão de treinamento', delay: 5, ends: true },
-    { title: 'Enviar o material da sessão', delay: 1 },
-    { type: 'Contato com o cliente', title: 'Perguntar se a sessão ajudou', delay: 2 },
+    { title: 'Enviar o material da sessão', delay: 1, parallel: true },
+    { type: 'Contato com o cliente', title: 'Perguntar se a sessão ajudou', delay: 7 },
     { kind: 'decisao', title: 'Vai ter nova sessão?', delay: 3 },
     { kind: 'repetir', title: 'Próxima sessão', delay: 7, jump: 0 },
   ]);

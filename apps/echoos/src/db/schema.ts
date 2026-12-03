@@ -368,6 +368,13 @@ export const projectTemplates = pgTable(
 export type StepKind = 'passo' | 'decisao' | 'repetir';
 
 /**
+ * apos_conclusao: N dias depois que o ciclo fecha.
+ * mesmo_dia: a entrega do próximo ciclo cai no mesmo dia do mês, mesmo se a anterior atrasou.
+ * apos_primeira_entrega: o próximo ciclo começa N dias depois da primeira parcial, sem esperar o saldo fechar.
+ */
+export type Cadence = 'apos_conclusao' | 'mesmo_dia' | 'apos_primeira_entrega';
+
+/**
  * Um passo da rotina, em ordem. Passo vira tarefa; decisão vira uma pergunta de
  * sim ou não (sim segue, não pula para outro passo ou encerra); repetir volta
  * para um passo anterior e abre o próximo ciclo. O prazo conta a partir da
@@ -388,6 +395,10 @@ export const templateSteps = pgTable('template_steps', {
   /** Decisão: para onde vai no "não" (vazio encerra). Repetir: para onde volta. */
   jumpToStepId: integer('jump_to_step_id'),
   endsOnboarding: boolean('ends_onboarding').notNull().default(false),
+  /** Passo em paralelo: conta do mesmo ponto que o passo anterior e a rotina segue sem esperar por ele. */
+  parallel: boolean('parallel').notNull().default(false),
+  /** Repetir: de onde conta o próximo ciclo. */
+  cadence: text('cadence').$type<Cadence>().notNull().default('apos_conclusao'),
 });
 
 export const projects = pgTable('projects', {

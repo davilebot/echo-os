@@ -9,6 +9,7 @@ import { visibleProjectIds } from '@/lib/access';
 import { deliveryContext } from '@/lib/deliveries';
 import { shortDate } from '@/lib/format';
 import { icpOnDate } from '@/lib/icp';
+import { openCycleOnFirstDelivery } from '@/lib/routine-engine';
 import { getMe } from '@/lib/session';
 
 type Result = { ok: true } | { ok: false; error: string };
@@ -57,6 +58,7 @@ export async function recordDelivery(taskId: number, input: { deliveredOn: strin
   const icp = ctx.type.requiresIcp ? await icpOnDate(ctx.accountId, input.deliveredOn) : null;
   if (ctx.type.requiresIcp && !icp) return { ok: false, error: `Não há ICP aprovado valendo em ${shortDate(input.deliveredOn)}. Aprove o ICP antes de registrar a entrega.` };
 
+  const first = ctx.count === 0;
   await db.transaction(async (tx) => {
     const [delivery] = await tx
       .insert(deliveries)
@@ -70,6 +72,8 @@ export async function recordDelivery(taskId: number, input: { deliveredOn: strin
     }
     await tx.insert(auditLog).values({ entityType: 'tarefa', entityId: taskId, field: 'entrega', after: (rows.length || quantity) as never, actorId: me.id });
   });
+  // A primeira parcial pode abrir o próximo ciclo (cadência "após a primeira parcial").
+  if (first) await openCycleOnFirstDelivery(db, taskId, input.deliveredOn, me.id);
   revalidatePath('/', 'layout');
   return { ok: true };
 }
