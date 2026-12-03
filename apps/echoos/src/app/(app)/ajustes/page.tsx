@@ -4,21 +4,31 @@ import { notFound } from 'next/navigation';
 
 import { createService } from '@/app/(app)/service-actions';
 import { Icon } from '@/components/icons';
-import { Badge, Button, Card, PageHeader } from '@/components/ui';
+import { Badge, Button, PageHeader } from '@/components/ui';
 import { db } from '@/db';
-import { priorities, projectTemplates, projects, contractItems, services, spaces, statuses, taskTypes, taxonomyValues } from '@/db/schema';
+import { ListsEditor, type EditableList } from '@/components/settings/ListsEditor';
+import { priorities, projectTemplates, projects, contractItems, services, spaces, statuses, taskTypes, taxonomies, taxonomyValues, tasks, type StatusCategory } from '@/db/schema';
 import { canConfigure } from '@/lib/access';
+import { valueUsage } from '@/lib/list-usage';
+import { groupOf } from '@/lib/lists';
 import { getMe } from '@/lib/session';
 
 export const metadata = { title: 'Ajustes' };
 
-const TAXONOMY: Record<string, string> = { segmento: 'Segmentos', regiao: 'Regiões', porte: 'Portes', cargo: 'Cargos', area: 'Áreas', senioridade: 'Senioridades', motivo_saude: 'Motivos de saúde', tipo_interacao: 'Tipos de interação', motivo_bloqueio: 'Motivos de bloqueio', origem_conta: 'Origens de cliente', motivo_rejeicao: 'Motivos de rejeição' };
+const CATEGORY: Record<StatusCategory, { text: string; tone: 'gray' | 'blue' | 'amber' | 'green' | 'red' }> = {
+  a_fazer: { text: 'Aberta', tone: 'gray' },
+  em_andamento: { text: 'Em andamento', tone: 'blue' },
+  bloqueado: { text: 'Parada', tone: 'amber' },
+  concluido: { text: 'Concluída', tone: 'green' },
+  cancelado: { text: 'Cancelada', tone: 'red' },
+};
+const TONE = { gray: 'Cinza', amber: 'Âmbar', red: 'Vermelha' } as const;
 
-/** Serviços com suas rotinas em primeiro lugar; as listas fechadas embaixo. */
+/** Serviços com suas rotinas em primeiro lugar; as listas editáveis embaixo. */
 export default async function AjustesPage() {
   const me = await getMe();
   if (!canConfigure(me)) notFound();
-  const [sv, sp, st, pr, tt, tax] = await Promise.all([
+  const [sv, sp, st, pr, tt, lists, tax, usage, taskUse] = await Promise.all([
     db
       .select({
         id: services.id,
@@ -35,10 +45,31 @@ export default async function AjustesPage() {
     db.select().from(spaces).orderBy(asc(spaces.position)),
     db.select().from(statuses).orderBy(asc(statuses.position)),
     db.select().from(priorities).orderBy(asc(priorities.position)),
-    db.select().from(taskTypes),
-    db.select().from(taxonomyValues).orderBy(asc(taxonomyValues.taxonomy), asc(taxonomyValues.position)),
+    db.select().from(taskTypes).orderBy(asc(taskTypes.name)),
+    db.select().from(taxonomies).orderBy(asc(taxonomies.position), asc(taxonomies.name)),
+    db.select().from(taxonomyValues).orderBy(asc(taxonomyValues.position), asc(taxonomyValues.id)),
+    valueUsage(),
+    db.execute<{ kind: string; id: number; n: number }>(sql`
+      select 'status' as kind, status_id as id, count(*)::int as n from ${tasks} group by status_id
+      union all select 'prioridade', priority_id, count(*)::int from ${tasks} where priority_id is not null group by priority_id
+      union all select 'tipo', type_id, count(*)::int from ${tasks} group by type_id`),
   ]);
-  const chips = (list: string[]) => <div className="flex flex-wrap gap-1.5">{list.map((l) => <Badge key={l}>{l}</Badge>)}</div>;
+  const usedBy = (kind: string) => new Map(taskUse.filter((r) => r.kind === kind).map((r) => [Number(r.id), Number(r.n)]));
+  const [byStatus, byPriority, byType] = [usedBy('status'), usedBy('prioridade'), usedBy('tipo')];
+  const editable: EditableList[] = [
+    { key: 'status', kind: 'status', name: 'Status de tarefa', description: null, group: 'tarefas', system: true, values: st.map((s) => ({ id: s.id, label: s.name, active: true, used: byStatus.get(s.id) ?? 0, tag: CATEGORY[s.category] })) },
+    { key: 'tipo_tarefa', kind: 'tipo_tarefa', name: 'Tipos de tarefa', description: null, group: 'tarefas', system: true, values: tt.map((t) => ({ id: t.id, label: t.name, active: true, used: byType.get(t.id) ?? 0, tag: t.key ? { text: 'Usado pela rotina', tone: 'lilac' as const } : undefined })) },
+    { key: 'prioridade', kind: 'prioridade', name: 'Prioridades', description: null, group: 'tarefas', system: true, values: pr.map((p) => ({ id: p.id, label: p.name, active: true, used: byPriority.get(p.id) ?? 0, tag: { text: TONE[p.tone], tone: p.tone } })) },
+    ...lists.map((l) => ({
+      key: l.key,
+      kind: 'taxonomia' as const,
+      name: l.name,
+      description: l.description,
+      group: groupOf(l.key),
+      system: l.system,
+      values: tax.filter((v) => v.taxonomy === l.key).map((v) => ({ id: v.id, label: v.label, active: v.active, used: usage.get(v.id) ?? 0 })),
+    })),
+  ];
   return (
     <>
       <PageHeader title="Ajustes" />
@@ -95,15 +126,12 @@ export default async function AjustesPage() {
           </form>
         </section>
 
-        <section className="grid gap-3 md:grid-cols-2">
-          <h2 className="px-1 text-[15px] font-semibold md:col-span-2">Listas fechadas</h2>
-          <Card title="Status de tarefa">{chips(st.map((s) => s.name))}</Card>
-          <Card title="Tipos de tarefa">{chips(tt.map((t) => t.name))}</Card>
-          <Card title="Prioridades">{chips(pr.map((p) => p.name))}</Card>
-          {Object.entries(TAXONOMY).map(([key, label]) => {
-            const list = tax.filter((t) => t.taxonomy === key);
-            return list.length ? <Card key={key} title={label}>{chips(list.map((t) => t.label))}</Card> : null;
-          })}
+        <section id="listas" className="grid scroll-mt-20 gap-3">
+          <div className="px-1">
+            <h2 className="text-[15px] font-semibold">Listas</h2>
+            <p className="text-[13px] text-fg-3">As opções que aparecem nos formulários. Clique num valor para renomear, arraste para reordenar. Valor em uso não se apaga: desative e ele some dos formulários sem sumir dos registros antigos.</p>
+          </div>
+          <ListsEditor lists={editable} />
         </section>
       </div>
     </>
