@@ -36,7 +36,7 @@ export default async function PaginaPage({ params }: { params: Promise<{ id: str
     .from(environments)
     .where(or(sql`${environments.kind} <> 'pessoal'`, eq(environments.ownerId, me.id)))
     .orderBy(asc(environments.position), asc(environments.id));
-  const areas: Area[] = areaRows.map((e) => ({ id: e.id, name: areaName(e), kind: e.kind, mine: e.kind === 'pessoal' }));
+  const areas: Area[] = areaRows.map((e) => ({ id: e.id, name: areaName(e), kind: e.kind }));
   const [client] = page.entityType === 'conta' && page.entityId ? await db.select({ id: accounts.id, name: organizations.tradeName }).from(accounts).innerJoin(organizations, eq(organizations.id, accounts.organizationId)).where(eq(accounts.id, page.entityId)) : [];
 
   return (

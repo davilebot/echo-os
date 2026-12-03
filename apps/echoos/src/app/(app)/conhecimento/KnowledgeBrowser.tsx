@@ -11,6 +11,7 @@ import { useToast } from '@/components/toast';
 import { Badge, Button, EmptyState, Field, Input, PageHeader, Select, cx } from '@/components/ui';
 import { relativeTime } from '@/lib/format';
 import { PAGE_KINDS, PAGE_STATUS, kindIcon, kindLabel, type Area, type PageStatus } from '@/lib/knowledge';
+import { AreaOptions, DeletePageSheet } from './parts';
 import { archivePage, createArea, createKnowledgePage, deleteArea, deletePage, moveArea, renameArea, updatePageMeta } from './actions';
 
 export type KnowledgeRow = {
@@ -26,7 +27,6 @@ export type KnowledgeRow = {
   owner: string | null;
   backlinks: number;
   archived: boolean;
-  mine: boolean;
 };
 
 /** O que está selecionado à esquerda: todas, uma área, as presas a clientes ou as arquivadas. */
@@ -286,32 +286,16 @@ export function KnowledgeBrowser({ areas, rows, canManage }: { areas: Area[]; ro
       ) : null}
 
       {dialog?.type === 'apagar' ? (
-        <Sheet
+        <DeletePageSheet
           open
+          title={dialog.page.title}
           onClose={() => setDialog(null)}
-          title="Apagar esta página de vez?"
-          description={`"${dialog.page.title}" some para todo mundo e não dá para desfazer. Se for só para tirar da frente, arquive.`}
-          footer={
-            <>
-              <Button variant="secondary" onClick={() => setDialog(null)}>
-                Cancelar
-              </Button>
-              <Button
-                variant="danger"
-                data-autofocus
-                onClick={() => {
-                  const id = dialog.page.id;
-                  setDialog(null);
-                  run(() => deletePage(id), 'Página apagada.');
-                }}
-              >
-                Apagar de vez
-              </Button>
-            </>
-          }
-        >
-          {null}
-        </Sheet>
+          onConfirm={() => {
+            const id = dialog.page.id;
+            setDialog(null);
+            run(() => deletePage(id), 'Página apagada.');
+          }}
+        />
       ) : null}
 
       {dialog?.type === 'area-nova' || dialog?.type === 'area-renomear' ? (
@@ -379,25 +363,6 @@ function AreaItem({ label, hint, icon, count, active, onClick, menu }: { label: 
         </span>
       ) : null}
     </li>
-  );
-}
-
-function AreaOptions({ areas }: { areas: Area[] }) {
-  const shared = areas.filter((a) => a.kind !== 'pessoal');
-  const mine = areas.filter((a) => a.kind === 'pessoal');
-  return (
-    <>
-      {shared.map((a) => (
-        <option key={a.id} value={a.id}>
-          {a.name}
-        </option>
-      ))}
-      {mine.map((a) => (
-        <option key={a.id} value={a.id}>
-          Pessoal (só você vê)
-        </option>
-      ))}
-    </>
   );
 }
 

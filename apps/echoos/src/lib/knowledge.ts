@@ -26,5 +26,5 @@ export const kindLabel = (kind: string) => PAGE_KINDS[kind as PageKind]?.label ?
 export const kindIcon = (kind: string): IconName => PAGE_KINDS[kind as PageKind]?.icon ?? 'pagina';
 
 /** Uma área como as telas a mostram: o pessoal de cada um vira só "Pessoal". */
-export type Area = { id: number; name: string; kind: 'pessoal' | 'departamento' | 'empresa'; mine: boolean };
+export type Area = { id: number; name: string; kind: 'pessoal' | 'departamento' | 'empresa' };
 export const areaName = (env: { name: string; kind: string }) => (env.kind === 'pessoal' ? 'Pessoal' : env.name);

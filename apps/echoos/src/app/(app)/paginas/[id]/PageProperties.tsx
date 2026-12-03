@@ -6,7 +6,7 @@ import { useState, useTransition } from 'react';
 import { archivePage, deletePage, duplicatePage, updatePageMeta } from '@/app/(app)/conhecimento/actions';
 import { Icon } from '@/components/icons';
 import { MoreMenu } from '@/components/more-menu';
-import { Sheet } from '@/components/sheet';
+import { AreaOptions, DeletePageSheet } from '@/app/(app)/conhecimento/parts';
 import { useToast } from '@/components/toast';
 import { Button, cx } from '@/components/ui';
 import { PAGE_KINDS, PAGE_STATUS, type Area } from '@/lib/knowledge';
@@ -41,9 +41,6 @@ export function PageProperties({
       router.refresh();
     });
 
-  const shared = areas.filter((a) => a.kind !== 'pessoal');
-  const mine = areas.filter((a) => a.kind === 'pessoal');
-
   return (
     <>
       {page.archived ? (
@@ -64,16 +61,7 @@ export function PageProperties({
               onChange={(value) => run(() => updatePageMeta(page.id, { areaId: Number(value) }), 'Página movida.')}
             >
               {page.areaId === null ? <option value="">Sem área</option> : null}
-              {shared.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-              {mine.map((a) => (
-                <option key={a.id} value={a.id}>
-                  Pessoal (só você vê)
-                </option>
-              ))}
+              <AreaOptions areas={areas} />
             </Inline>
           </Prop>
         ) : null}
@@ -130,36 +118,20 @@ export function PageMenu({ page }: { page: { id: number; title: string; archived
           { label: 'Apagar de vez', danger: true, onSelect: () => setConfirm(true) },
         ]}
       />
-      <Sheet
+      <DeletePageSheet
         open={confirm}
+        title={page.title}
         onClose={() => setConfirm(false)}
-        title="Apagar esta página de vez?"
-        description={`"${page.title}" some para todo mundo e não dá para desfazer. Se for só para tirar da frente, arquive.`}
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setConfirm(false)}>
-              Cancelar
-            </Button>
-            <Button
-              variant="danger"
-              data-autofocus
-              onClick={() => {
-                setConfirm(false);
-                start(async () => {
-                  const result = await deletePage(page.id);
-                  if (!result.ok) return toast(result.error);
-                  toast('Página apagada.');
-                  router.push('/conhecimento');
-                });
-              }}
-            >
-              Apagar de vez
-            </Button>
-          </>
-        }
-      >
-        {null}
-      </Sheet>
+        onConfirm={() => {
+          setConfirm(false);
+          start(async () => {
+            const result = await deletePage(page.id);
+            if (!result.ok) return toast(result.error);
+            toast('Página apagada.');
+            router.push('/conhecimento');
+          });
+        }}
+      />
     </>
   );
 }

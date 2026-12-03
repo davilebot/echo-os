@@ -27,7 +27,6 @@ export default async function ConhecimentoPage() {
         client: organizations.tradeName,
         updatedAt: pages.updatedAt,
         archivedAt: pages.archivedAt,
-        ownerId: pages.ownerId,
         owner: people.name,
         backlinks: sql<number>`(select count(*) from ${mentions} m where m.target_type = 'pagina' and m.target_id = ${pages.id})::int`,
       })
@@ -41,8 +40,8 @@ export default async function ConhecimentoPage() {
 
   // O Pessoal dos outros não aparece; o próprio fica sempre por último na lista.
   const areas: Area[] = [
-    ...envs.filter((e) => e.kind !== 'pessoal').map((e) => ({ id: e.id, name: e.name, kind: e.kind, mine: false })),
-    ...envs.filter((e) => e.kind === 'pessoal' && e.ownerId === me.id).map((e) => ({ id: e.id, name: 'Pessoal', kind: e.kind, mine: true })),
+    ...envs.filter((e) => e.kind !== 'pessoal').map((e) => ({ id: e.id, name: e.name, kind: e.kind })),
+    ...envs.filter((e) => e.kind === 'pessoal' && e.ownerId === me.id).map((e) => ({ id: e.id, name: 'Pessoal', kind: e.kind })),
   ];
   const areaIds = new Set(areas.map((a) => a.id));
   const list: KnowledgeRow[] = rows
@@ -50,7 +49,7 @@ export default async function ConhecimentoPage() {
       if (r.entityType === 'conta') return visible === 'all' || visible.includes(r.entityId!);
       return r.areaId === null || areaIds.has(r.areaId);
     })
-    .map(({ archivedAt, ownerId, ...r }) => ({ ...r, updatedAt: r.updatedAt.toISOString(), archived: Boolean(archivedAt), mine: ownerId === me.id }));
+    .map(({ archivedAt, ...r }) => ({ ...r, updatedAt: r.updatedAt.toISOString(), archived: Boolean(archivedAt) }));
 
   return (
     <Suspense>
