@@ -114,11 +114,27 @@ export type TaxonomyKey =
   | 'motivo_encerramento'
   | 'motivo_rejeicao';
 
+/**
+ * As listas em si. As de sistema nascem com o banco (a chave é usada no
+ * código); as livres a diretoria cria em Ajustes. O nome de todas é editável.
+ */
+export const taxonomies = pgTable('taxonomies', {
+  key: text('key').primaryKey(),
+  name: text('name').notNull(),
+  description: text('description'),
+  system: boolean('system').notNull().default(false),
+  position: integer('position').notNull().default(0),
+  createdAt: created(),
+});
+
 export const taxonomyValues = pgTable(
   'taxonomy_values',
   {
     id: serial('id').primaryKey(),
-    taxonomy: text('taxonomy').$type<TaxonomyKey>().notNull(),
+    /** Chave da lista: uma de TaxonomyKey ou uma lista livre criada em Ajustes. */
+    taxonomy: text('taxonomy')
+      .notNull()
+      .references(() => taxonomies.key, { onUpdate: 'cascade' }),
     label: text('label').notNull(),
     parentId: integer('parent_id'),
     position: integer('position').notNull().default(0),
@@ -341,6 +357,8 @@ export const priorities = pgTable('priorities', {
 export const taskTypes = pgTable('task_types', {
   id: serial('id').primaryKey(),
   name: text('name').notNull().unique(),
+  /** Tipos que o motor de rotinas procura ('tarefa', 'decisao'). Assim o nome pode mudar sem quebrar nada. */
+  key: text('key').unique(),
   icon: text('icon').notNull().default('tarefa'),
   schemeId: integer('scheme_id').notNull().references(() => statusSchemes.id),
   requiresEvidence: boolean('requires_evidence').notNull().default(false),
@@ -481,7 +499,7 @@ export const timeEntries = pgTable('time_entries', {
   minutes: integer('minutes').notNull(),
 });
 
-export type EntityType = 'conta' | 'contrato' | 'tarefa' | 'projeto' | 'pagina' | 'contato' | 'pessoa' | 'interacao' | 'entrega' | 'organizacao' | 'lancamento' | 'recorrencia';
+export type EntityType = 'conta' | 'contrato' | 'tarefa' | 'projeto' | 'pagina' | 'contato' | 'pessoa' | 'interacao' | 'entrega' | 'organizacao' | 'lancamento' | 'recorrencia' | 'lista';
 
 export const comments = pgTable(
   'comments',

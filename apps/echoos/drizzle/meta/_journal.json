@@ -8,6 +8,13 @@
       "when": 1796225419776,
       "tag": "0000_inicial",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796312148941,
+      "tag": "0001_listas_editaveis",
+      "breakpoints": true
     }
   ]
 }

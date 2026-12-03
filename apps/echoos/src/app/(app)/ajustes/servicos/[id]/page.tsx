@@ -21,7 +21,7 @@ export default async function ServicoPage({ params, searchParams }: { params: Pr
   const [routines, sp, types, team] = await Promise.all([
     db.select().from(projectTemplates).where(eq(projectTemplates.serviceId, id)).orderBy(asc(projectTemplates.audience)),
     db.select().from(spaces).orderBy(asc(spaces.position)),
-    db.select({ id: taskTypes.id, name: taskTypes.name }).from(taskTypes).orderBy(asc(taskTypes.name)),
+    db.select({ id: taskTypes.id, name: taskTypes.name, key: taskTypes.key }).from(taskTypes).orderBy(asc(taskTypes.name)),
     db.select({ id: people.id, name: people.name }).from(people).where(and(eq(people.active, true), eq(people.kind, 'humano'))).orderBy(asc(people.name)),
   ]);
   const audience = rotina === 'gestor' ? 'gestor' : 'responsavel';
@@ -47,7 +47,7 @@ export default async function ServicoPage({ params, searchParams }: { params: Pr
             key={current.id}
             routine={{ id: current.id, name: current.name, audience: current.audience }}
             steps={steps.map((st) => ({ id: st.id, position: st.position, kind: st.kind, title: st.title, delayDays: st.delayDays, taskTypeId: st.taskTypeId, assignee: st.assignee, assigneeId: st.assigneeId, jumpToStepId: st.jumpToStepId, endsOnboarding: st.endsOnboarding, checklist: st.checklist }))}
-            types={types.filter((t) => t.name !== 'Decisão')}
+            types={types.filter((t) => t.key !== 'decisao').map(({ id, name }) => ({ id, name }))}
             people={team}
           />
         ) : (

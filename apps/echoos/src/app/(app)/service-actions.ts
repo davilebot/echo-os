@@ -131,7 +131,7 @@ const DEFAULT_TITLE: Record<StepKind, string> = { passo: 'Novo passo', decisao: 
 
 export async function addStep(routineId: number, afterPosition: number, kind: StepKind): Promise<Result> {
   await admin();
-  const [type] = await db.select().from(taskTypes).where(eq(taskTypes.name, kind === 'decisao' ? 'Decisão' : 'Tarefa'));
+  const [type] = await db.select().from(taskTypes).where(eq(taskTypes.key, kind === 'decisao' ? 'decisao' : 'tarefa'));
   await db.update(templateSteps).set({ position: sql`${templateSteps.position} + 1` }).where(and(eq(templateSteps.templateId, routineId), sql`${templateSteps.position} > ${afterPosition}`));
   const [first] = await db.select({ id: templateSteps.id }).from(templateSteps).where(eq(templateSteps.templateId, routineId)).orderBy(asc(templateSteps.position)).limit(1);
   await db.insert(templateSteps).values({ templateId: routineId, position: afterPosition + 1, kind, taskTypeId: kind === 'repetir' ? null : type?.id, title: DEFAULT_TITLE[kind], delayDays: kind === 'repetir' ? 30 : 2, jumpToStepId: kind === 'repetir' ? first?.id ?? null : null });
