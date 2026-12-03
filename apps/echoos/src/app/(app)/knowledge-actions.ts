@@ -1,0 +1,107 @@
+'use server';
+
+import { and, desc, eq } from 'drizzle-orm';
+import { strFromU8, unzipSync } from 'fflate';
+import { revalidatePath } from 'next/cache';
+
+import { db } from '@/db';
+import { auditLog, environments, pageVersions, pages } from '@/db/schema';
+import { canConfigure, canSeePage } from '@/lib/access';
+import { markdownToDoc, parseSkillFile } from '@/lib/markdown';
+import { getMe } from '@/lib/session';
+
+type Result = { ok: true } | { ok: false; error: string };
+
+async function pageFor(pageId: number) {
+  const me = await getMe();
+  const [row] = await db.select({ page: pages, env: environments }).from(pages).leftJoin(environments, eq(environments.id, pages.environmentId)).where(eq(pages.id, pageId));
+  if (!row || !(await canSeePage(me, pageId))) return { me, row: null };
+  return { me, row };
+}
+
+/** Skill da empresa é oficial: só a diretoria publica ou descontinua. */
+const needsDirector = (row: { page: typeof pages.$inferSelect; env: typeof environments.$inferSelect | null }) => row.page.kind === 'skill' && row.env?.kind === 'empresa';
+
+/** Publica o que está na página como nova versão. O texto continua editável; a versão fica congelada. */
+export async function publishPage(pageId: number, note: string): Promise<Result & { number?: number }> {
+  const { me, row } = await pageFor(pageId);
+  if (!row) return { ok: false, error: 'Página não encontrada.' };
+  if (needsDirector(row) && !canConfigure(me)) return { ok: false, error: 'Só a diretoria publica a versão oficial de uma skill da Echo.' };
+  const number = await db.transaction(async (tx) => {
+    const [last] = await tx.select({ number: pageVersions.number, content: pageVersions.content, title: pageVersions.title }).from(pageVersions).where(eq(pageVersions.pageId, pageId)).orderBy(desc(pageVersions.number)).limit(1).for('update');
+    // Publicar de novo sem mudança não cria versão repetida.
+    if (last && last.title === row.page.title && JSON.stringify(last.content) === JSON.stringify(row.page.content)) return last.number;
+    const next = (last?.number ?? 0) + 1;
+    await tx.insert(pageVersions).values({ pageId, number: next, title: row.page.title, content: row.page.content, authorId: me.id, published: true });
+    await tx.update(pages).set({ status: 'vigente' }).where(eq(pages.id, pageId));
+    await tx.insert(auditLog).values({ entityType: 'pagina', entityId: pageId, field: 'versao_publicada', after: (note.trim() || next) as never, actorId: me.id });
+    return next;
+  });
+  revalidatePath(`/paginas/${pageId}`);
+  revalidatePath('/conhecimento');
+  return { ok: true, number };
+}
+
+export async function discontinuePage(pageId: number): Promise<Result> {
+  const { me, row } = await pageFor(pageId);
+  if (!row) return { ok: false, error: 'Página não encontrada.' };
+  if ((needsDirector(row) || row.env?.kind !== 'pessoal') && !canConfigure(me) && row.page.ownerId !== me.id) return { ok: false, error: 'Só o dono da página ou a diretoria descontinua.' };
+  await db.update(pages).set({ status: 'descontinuada' }).where(eq(pages.id, pageId));
+  await db.insert(auditLog).values({ entityType: 'pagina', entityId: pageId, field: 'descontinuada', actorId: me.id });
+  revalidatePath(`/paginas/${pageId}`);
+  revalidatePath('/conhecimento');
+  return { ok: true };
+}
+
+/** Traz o texto de uma versão de volta para a página. Não publica: a pessoa revisa e publica. */
+export async function restoreVersion(versionId: number): Promise<Result> {
+  const [version] = await db.select().from(pageVersions).where(eq(pageVersions.id, versionId));
+  if (!version) return { ok: false, error: 'Versão não encontrada.' };
+  const { me, row } = await pageFor(version.pageId);
+  if (!row) return { ok: false, error: 'Página não encontrada.' };
+  await db.update(pages).set({ title: version.title, content: version.content, updatedAt: new Date(), updatedById: me.id }).where(eq(pages.id, version.pageId));
+  await db.insert(auditLog).values({ entityType: 'pagina', entityId: version.pageId, field: 'versao_restaurada', after: version.number as never, actorId: me.id });
+  revalidatePath(`/paginas/${version.pageId}`);
+  return { ok: true };
+}
+
+/**
+ * Importa uma skill: um SKILL.md solto ou um .zip com a pasta da skill. Entra
+ * na Echo como rascunho para a diretoria revisar e publicar. Os outros arquivos
+ * do pacote ficam listados na página; o sistema ainda não guarda arquivos.
+ */
+export async function importSkill(form: FormData): Promise<Result & { pageId?: number }> {
+  const me = await getMe();
+  const file = form.get('file');
+  if (!(file instanceof File) || !file.size) return { ok: false, error: 'Escolha o arquivo da skill (.md ou .zip).' };
+  if (file.size > 900_000) return { ok: false, error: 'Arquivo grande demais (máximo 900 KB).' };
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let skillMd: string | null = null;
+  let others: string[] = [];
+  if (file.name.toLowerCase().endsWith('.zip')) {
+    let entries: Record<string, Uint8Array>;
+    try {
+      entries = unzipSync(bytes);
+    } catch {
+      return { ok: false, error: 'Não consegui abrir o .zip.' };
+    }
+    const names = Object.keys(entries).filter((n) => !n.endsWith('/') && !n.startsWith('__MACOSX/'));
+    const main = names.filter((n) => n.split('/').pop() === 'SKILL.md').sort((a, b) => a.length - b.length)[0];
+    if (!main) return { ok: false, error: 'O .zip não tem um SKILL.md.' };
+    skillMd = strFromU8(entries[main]);
+    const root = main.slice(0, -'SKILL.md'.length);
+    others = names.filter((n) => n !== main).map((n) => n.slice(root.length));
+  } else skillMd = new TextDecoder().decode(bytes);
+
+  const { name, description, body } = parseSkillFile(skillMd);
+  if (!name) return { ok: false, error: 'O SKILL.md precisa de um cabeçalho com name.' };
+  const doc = markdownToDoc([description, body, others.length ? `## Arquivos do pacote\n\n${others.map((o) => `- ${o}`).join('\n')}` : ''].filter(Boolean).join('\n\n'));
+  const [env] = await db.select().from(environments).where(eq(environments.kind, 'empresa')).limit(1);
+  if (!env) return { ok: false, error: 'Não há ambiente da Echo para receber a skill.' };
+  const [dup] = await db.select({ id: pages.id }).from(pages).where(and(eq(pages.environmentId, env.id), eq(pages.kind, 'skill'), eq(pages.title, name)));
+  if (dup) return { ok: false, error: `Já existe a skill "${name}". Abra a página dela para atualizar.` };
+  const [page] = await db.insert(pages).values({ environmentId: env.id, title: name, kind: 'skill', status: 'rascunho', ownerId: me.id, updatedById: me.id, content: doc }).returning({ id: pages.id });
+  await db.insert(auditLog).values({ entityType: 'pagina', entityId: page.id, field: 'skill_importada', after: file.name as never, actorId: me.id });
+  revalidatePath('/conhecimento');
+  return { ok: true, pageId: page.id };
+}

@@ -9,6 +9,7 @@ import { db } from '@/db';
 import { environments, mentions, pages, people } from '@/db/schema';
 import { relativeTime } from '@/lib/format';
 import { getMe } from '@/lib/session';
+import { ImportSkill } from './ImportSkill';
 
 export const metadata = { title: 'Conhecimento' };
 
@@ -43,7 +44,15 @@ export default async function ConhecimentoPage() {
 
   return (
     <>
-      <PageHeader title="Conhecimento" actions={<form action={async () => { 'use server'; await createPage(); }}><Button type="submit" capsule>Nova página</Button></form>} />
+      <PageHeader
+        title="Conhecimento"
+        actions={
+          <>
+            <ImportSkill />
+            <form action={async () => { 'use server'; await createPage(); }}><Button type="submit" capsule>Nova página</Button></form>
+          </>
+        }
+      />
       <div className="mx-auto grid w-full max-w-[1180px] gap-8 px-5 pt-4 pb-36 md:px-12">
         {groups.map((g) => (
           <section key={g.key} className="grid gap-2">

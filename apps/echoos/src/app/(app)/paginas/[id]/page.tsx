@@ -1,4 +1,4 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 
@@ -6,10 +6,11 @@ import { savePage } from '@/app/(app)/task-actions';
 import { BlockEditor } from '@/components/editor/BlockEditor';
 import { Badge } from '@/components/ui';
 import { db } from '@/db';
-import { accounts, environments, mentions, organizations, pages, people, tasks } from '@/db/schema';
+import { accounts, environments, mentions, organizations, pageVersions, pages, people, tasks } from '@/db/schema';
 import { canSeePage } from '@/lib/access';
 import { relativeTime } from '@/lib/format';
 import { getMe } from '@/lib/session';
+import { PageActions, RestoreButton } from './PageActions';
 import { TitleInput } from './TitleInput';
 
 export default async function PaginaPage({ params }: { params: Promise<{ id: string }> }) {
@@ -20,9 +21,10 @@ export default async function PaginaPage({ params }: { params: Promise<{ id: str
   const { page } = row;
   if (!(await canSeePage(me, page.id))) notFound();
 
-  const [back, out] = await Promise.all([
+  const [back, out, versions] = await Promise.all([
     db.select({ type: mentions.sourceType, id: mentions.sourceId }).from(mentions).where(and(eq(mentions.targetType, 'pagina'), eq(mentions.targetId, id))),
     db.select({ type: mentions.targetType, id: mentions.targetId }).from(mentions).where(and(eq(mentions.sourceType, 'pagina'), eq(mentions.sourceId, id))),
+    db.select({ id: pageVersions.id, number: pageVersions.number, at: pageVersions.createdAt, author: people.name }).from(pageVersions).leftJoin(people, eq(people.id, pageVersions.authorId)).where(eq(pageVersions.pageId, id)).orderBy(desc(pageVersions.number)),
   ]);
   const ids = (list: typeof back, type: string) => list.filter((m) => m.type === type).map((m) => m.id);
   const [backPages, backTasks, outAccounts] = await Promise.all([
@@ -45,9 +47,25 @@ export default async function PaginaPage({ params }: { params: Promise<{ id: str
           {page.status !== 'vigente' ? <Badge tone="amber">{page.status}</Badge> : null}
           {row.owner ? <span>Dono: {row.owner}</span> : null}
           <span>· editada {relativeTime(page.updatedAt)}</span>
+          {versions[0] ? <span>· versão {versions[0].number} publicada {relativeTime(versions[0].at)}</span> : <span>· nunca publicada</span>}
         </div>
+        <PageActions pageId={page.id} isSkill={page.kind === 'skill'} status={page.status} />
       </div>
       <BlockEditor initial={page.content} onSave={savePage.bind(null, page.id)} className="min-h-[40vh] text-[15px]" />
+      {versions.length ? (
+        <section className="grid gap-2 border-t border-line-soft pt-5">
+          <h2 className="text-[12px] font-medium text-fg-3">Versões publicadas</h2>
+          <ul className="grid gap-1 text-[13px]">
+            {versions.map((v) => (
+              <li key={v.id} className="flex items-center gap-3">
+                <b className="font-medium">Versão {v.number}</b>
+                <span className="text-fg-3">{v.author ?? 'alguém'}, {relativeTime(v.at)}</span>
+                <span className="ml-auto"><RestoreButton versionId={v.id} number={v.number} /></span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       {backPages.length || backTasks.length || outAccounts.length ? (
         <section className="grid gap-3 border-t border-line-soft pt-5">
           {outAccounts.length ? (
