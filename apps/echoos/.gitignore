@@ -3,3 +3,5 @@ node_modules
 .env.local
 *.tsbuildinfo
 .env*.local
+test-results
+playwright-report

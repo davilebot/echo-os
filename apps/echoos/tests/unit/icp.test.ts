@@ -1,0 +1,73 @@
+import { describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
+
+import { approveIcp, discardIcpDraft, openIcpDraft, saveIcpDraft } from '@/app/(app)/icp-actions';
+import { db } from '@/db';
+import * as s from '@/db/schema';
+import { icpHistory, icpOnDate } from '@/lib/icp';
+import { CARLA, DAVI, LUIZ, actAs } from '../support/actor';
+import { accountIdByName } from '../support/factory';
+
+const empty = { grayArea: '', contactsPerCompany: null, reason: '' };
+
+async function contactOf(accountId: number) {
+  const [row] = await db.select({ id: s.accountContacts.contactId }).from(s.accountContacts).where(eq(s.accountContacts.accountId, accountId)).limit(1);
+  return row.id;
+}
+
+describe('ICP', () => {
+  it('revisar um ICP aprovado pede motivo e parte dos critérios da vigente', async () => {
+    await actAs(LUIZ);
+    const horizonte = await accountIdByName('Horizonte Estúdio');
+    expect((await openIcpDraft(horizonte, '')).ok).toBe(false);
+    const opened = await openIcpDraft(horizonte, 'Cliente quer incluir indústria');
+    expect(opened.ok).toBe(true);
+    const [draft, current] = await icpHistory(horizonte);
+    expect(draft.status).toBe('rascunho');
+    expect(draft.criteria).toEqual(current.criteria);
+    // Abrir de novo devolve o mesmo rascunho.
+    expect((await openIcpDraft(horizonte, 'de novo')).versionId).toBe(opened.versionId);
+  });
+
+  it('aprovar troca a vigente, guarda quem aprovou e mostra o que mudou', async () => {
+    await actAs(LUIZ);
+    const horizonte = await accountIdByName('Horizonte Estúdio');
+    const { versionId } = await openIcpDraft(horizonte, 'Entrar indústria, tirar varejo');
+    await saveIcpDraft(versionId!, { ...empty, criteria: { segmento: { incluir: 'Indústria de embalagens, Serviços profissionais', excluir: 'Varejo' }, cargo: { incluir: 'Diretor comercial' } } });
+    const contactId = await contactOf(horizonte);
+    expect(await approveIcp(versionId!, { contactId, approvedOn: '2026-12-01', effectiveOn: '2026-12-02', evidenceUrl: 'https://exemplo.com/email' })).toEqual({ ok: true });
+    const history = await icpHistory(horizonte);
+    expect(history.filter((v) => v.status === 'vigente').map((v) => v.id)).toEqual([versionId]);
+    expect(history[1].status).toBe('substituida');
+    expect(history[0].changes!.added).toContainEqual({ dimension: 'segmento', operator: 'incluir', value: 'Indústria de embalagens' });
+    // Aprovar duas vezes não passa.
+    expect((await approveIcp(versionId!, { contactId, approvedOn: '2026-12-01', effectiveOn: '2026-12-02', evidenceUrl: '' })).ok).toBe(false);
+  });
+
+  it('a versão de uma data é a que estava em uso naquele dia', async () => {
+    await actAs(LUIZ);
+    const horizonte = await accountIdByName('Horizonte Estúdio');
+    const old = await icpOnDate(horizonte, '2099-01-01');
+    const { versionId } = await openIcpDraft(horizonte, 'Nova região');
+    await saveIcpDraft(versionId!, { ...empty, criteria: { regiao: { incluir: 'Sul' } } });
+    await approveIcp(versionId!, { contactId: await contactOf(horizonte), approvedOn: '2099-02-01', effectiveOn: '2099-02-10', evidenceUrl: '' });
+    expect((await icpOnDate(horizonte, '2099-02-09'))!.id).toBe(old!.id);
+    expect((await icpOnDate(horizonte, '2099-02-10'))!.id).toBe(versionId);
+  });
+
+  it('não aprova ICP vazio e descarta rascunho', async () => {
+    await actAs(DAVI);
+    const aurora = await accountIdByName('Aurora Comercial');
+    const { versionId } = await openIcpDraft(aurora, 'Teste');
+    await saveIcpDraft(versionId!, { ...empty, criteria: {} });
+    expect((await approveIcp(versionId!, { contactId: await contactOf(aurora), approvedOn: '2026-12-01', effectiveOn: '2026-12-01', evidenceUrl: '' })).ok).toBe(false);
+    expect(await discardIcpDraft(versionId!)).toEqual({ ok: true });
+    expect((await icpHistory(aurora)).some((v) => v.status === 'rascunho')).toBe(false);
+  });
+
+  it('quem não vê o cliente não mexe no ICP dele', async () => {
+    await actAs(CARLA);
+    const aurora = await accountIdByName('Aurora Comercial');
+    expect((await openIcpDraft(aurora, 'x')).ok).toBe(false);
+  });
+});
