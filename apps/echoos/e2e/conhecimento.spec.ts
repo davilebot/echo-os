@@ -24,7 +24,7 @@ test('importa uma skill em .zip e os arquivos dela ficam na página', async ({ p
   await entrar(page, 'davi@demo.echoos');
   await page.goto('/conhecimento');
   await page.getByRole('button', { name: 'Importar skill' }).click();
-  await expect(page.getByLabel(/Link da pasta da skill/)).toBeVisible();
+  await expect(page.getByLabel(/Link da skill/)).toBeVisible();
   await page.getByLabel('Arquivo da skill').setInputFiles({ name: 'skill.zip', mimeType: 'application/zip', buffer: Buffer.from(zip) });
   await page.waitForURL(/paginas\/\d+/);
   await expect(page.getByText('Arquivos da skill')).toBeVisible();

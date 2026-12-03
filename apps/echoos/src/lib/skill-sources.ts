@@ -64,23 +64,45 @@ async function listFiles(source: Source, fetcher: Fetch): Promise<Array<{ path: 
     .map((e) => ({ path: e.path, size: e.size ?? 0, download: `https://huggingface.co/${at}${source.repo}/resolve/${encodeURIComponent(source.ref)}/${e.path.split('/').map(encodeURIComponent).join('/')}` }));
 }
 
-/** Baixa a pasta da skill. Devolve erro legível em vez de lançar. */
-export async function fetchSkillFolder(raw: string, fetcher: Fetch = fetch): Promise<{ ok: true; files: SkillFolder; source: string } | { ok: false; error: string }> {
+/**
+ * Onde estão as skills dentro da pasta pedida: a própria pasta, se tiver SKILL.md,
+ * ou cada subpasta com SKILL.md. Pastas ocultas (.cursor, .openclaw...) costumam
+ * repetir as mesmas skills para outras ferramentas, então ficam de fora.
+ */
+export function skillRoots(paths: string[], prefix: string) {
+  if (paths.includes(`${prefix}SKILL.md`)) return [prefix];
+  const roots = paths
+    .filter((p) => p.startsWith(prefix) && p.endsWith('/SKILL.md') && !p.slice(prefix.length).split('/').some((seg) => seg.startsWith('.')))
+    .map((p) => p.slice(0, -'SKILL.md'.length))
+    .sort((a, b) => a.length - b.length);
+  // Uma skill dentro de outra faz parte da de fora.
+  return roots.filter((r, i) => !roots.slice(0, i).some((outer) => r.startsWith(outer)));
+}
+
+/** Baixa as skills do link (uma pasta de skill ou um repositório com várias). Devolve erro legível em vez de lançar. */
+export async function fetchSkillFolders(raw: string, fetcher: Fetch = fetch): Promise<{ ok: true; skills: Array<{ files: SkillFolder; source: string }> } | { ok: false; error: string }> {
   const source = parseSkillUrl(raw);
   if (!source) return { ok: false, error: 'Use o link de uma pasta de skill no GitHub ou no Hugging Face.' };
   try {
     const all = await listFiles(source, fetcher);
-    const prefix = source.path ? `${source.path}/` : '';
-    if (!all.some((f) => f.path === `${prefix}SKILL.md`)) return { ok: false, error: 'Essa pasta não tem um SKILL.md. Use o link da pasta da skill.' };
-    if (all.length > SKILL_LIMITS.files) return { ok: false, error: `A pasta tem ${all.length} arquivos. O limite é ${SKILL_LIMITS.files}.` };
-    if (all.reduce((n, f) => n + f.size, 0) > SKILL_LIMITS.bytes) return { ok: false, error: 'A pasta passa de 5 MB.' };
-    const files: SkillFolder = {};
-    for (const f of all) {
-      const res = await fetcher(f.download);
-      if (!res.ok) throw new SkillSourceError(`Não consegui baixar ${f.path}.`);
-      files[f.path.slice(prefix.length)] = new Uint8Array(await res.arrayBuffer());
+    const roots = skillRoots(all.map((f) => f.path), source.path ? `${source.path}/` : '');
+    if (!roots.length) return { ok: false, error: 'Não achei nenhum SKILL.md nesse link. Use o link da pasta da skill ou de um repositório de skills.' };
+    if (roots.length > 20) return { ok: false, error: `Esse link tem ${roots.length} skills. Use o link de uma pasta com até 20.` };
+    const skills = [];
+    for (const root of roots) {
+      const mine = all.filter((f) => f.path.startsWith(root));
+      const name = root.replace(/\/$/, '') || 'a raiz';
+      if (mine.length > SKILL_LIMITS.files) return { ok: false, error: `A skill em ${name} tem ${mine.length} arquivos. O limite é ${SKILL_LIMITS.files}.` };
+      if (mine.reduce((n, f) => n + f.size, 0) > SKILL_LIMITS.bytes) return { ok: false, error: `A skill em ${name} passa de 5 MB.` };
+      const files: SkillFolder = {};
+      for (const f of mine) {
+        const res = await fetcher(f.download);
+        if (!res.ok) throw new SkillSourceError(`Não consegui baixar ${f.path}.`);
+        files[f.path.slice(root.length)] = new Uint8Array(await res.arrayBuffer());
+      }
+      skills.push({ files, source: `${raw.trim()} (${name})` });
     }
-    return { ok: true, files, source: raw.trim() };
+    return { ok: true, skills };
   } catch (e) {
     return { ok: false, error: e instanceof SkillSourceError ? e.message : 'Não consegui falar com o site. Tente de novo em alguns minutos.' };
   }

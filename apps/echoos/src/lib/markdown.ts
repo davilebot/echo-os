@@ -107,9 +107,22 @@ export function markdownToDoc(md: string): Doc {
 }
 
 /** SKILL.md: o cabeçalho com nome e descrição e o corpo em Markdown. */
-export function parseSkillFile(md: string) {
+export function parseSkillFile(raw: string) {
+  const md = raw.replace(/\r\n/g, '\n');
   const front = md.match(/^---\n([\s\S]*?)\n---\n?/);
-  const field = (k: string) => front?.[1].match(new RegExp(`^${k}:\\s*(.*)$`, 'm'))?.[1].trim().replace(/^["']|["']$/g, '') ?? '';
+  const lines = front?.[1].split('\n') ?? [];
+  const field = (k: string) => {
+    const at = lines.findIndex((l) => l.startsWith(`${k}:`));
+    if (at < 0) return '';
+    const value = lines[at].slice(k.length + 1).trim();
+    // Bloco YAML ("description: >" ou "|"): as linhas recuadas seguintes formam o valor.
+    if (/^[>|][-+]?$/.test(value)) {
+      const block: string[] = [];
+      for (let i = at + 1; i < lines.length && (/^\s/.test(lines[i]) || !lines[i].trim()); i++) block.push(lines[i].trim());
+      return block.join(value.startsWith('>') ? ' ' : '\n').replace(/\s+$/, '').replace(/ {2,}/g, ' ');
+    }
+    return value.replace(/^["']|["']$/g, '');
+  };
   return { name: field('name'), description: field('description'), body: front ? md.slice(front[0].length) : md };
 }
 

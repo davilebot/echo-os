@@ -9,7 +9,7 @@ import { auditLog, environments, pageVersions, pages, skillFiles } from '@/db/sc
 import { canConfigure, canSeePage } from '@/lib/access';
 import { markdownToDoc, parseSkillFile } from '@/lib/markdown';
 import { getMe } from '@/lib/session';
-import { SKILL_LIMITS, fetchSkillFolder, type SkillFolder } from '@/lib/skill-sources';
+import { SKILL_LIMITS, fetchSkillFolders, type SkillFolder } from '@/lib/skill-sources';
 
 type Result = { ok: true } | { ok: false; error: string };
 
@@ -113,9 +113,22 @@ export async function importSkill(form: FormData): Promise<Result & { pageId?: n
   return saveSkill(folder, file.name);
 }
 
-/** Importa uma skill pelo link da pasta no GitHub ou no Hugging Face (repositório público). */
-export async function importSkillFromUrl(url: string): Promise<Result & { pageId?: number }> {
-  const fetched = await fetchSkillFolder(url);
+/**
+ * Importa pelo link do GitHub ou do Hugging Face (repositório público): a pasta de uma
+ * skill ou um repositório com várias. Skill que já existe fica como está.
+ */
+export async function importSkillFromUrl(url: string): Promise<Result & { pageId?: number; imported?: string[]; skipped?: string[] }> {
+  const fetched = await fetchSkillFolders(url);
   if (!fetched.ok) return fetched;
-  return saveSkill(fetched.files, fetched.source);
+  const imported: Array<{ id: number; name: string }> = [];
+  const skipped: string[] = [];
+  for (const skill of fetched.skills) {
+    const r = await saveSkill(skill.files, skill.source);
+    const name = parseSkillFile(strFromU8(skill.files['SKILL.md'])).name;
+    if (r.ok) imported.push({ id: r.pageId!, name });
+    else if (fetched.skills.length === 1) return r;
+    else skipped.push(name || r.error);
+  }
+  if (!imported.length) return { ok: false, error: `Nada novo para importar. Já estão no Conhecimento: ${skipped.join(', ')}.` };
+  return { ok: true, pageId: imported.length === 1 ? imported[0].id : undefined, imported: imported.map((i) => i.name), skipped };
 }

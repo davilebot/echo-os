@@ -151,4 +151,29 @@ describe('skills', () => {
     expect(Buffer.from(file.content).toString()).toBe('carta');
     expect(await importSkillFromUrl('https://huggingface.co/dono/nao-existe')).toMatchObject({ ok: false });
   });
+
+  it('repositório com várias skills: importa cada pasta com SKILL.md, ignora cópias em pastas ocultas e não repete', async () => {
+    await actAs(DAVI);
+    const folded = (name: string) => `---\nname: ${name}\ndescription: >\n  Primeira linha da descrição\n  e a segunda.\n---\n\n# ${name}\n`;
+    const raw: Record<string, string> = {
+      'README.md': 'leia',
+      'skills/plugin.json': '{}',
+      'skills/rep-um/SKILL.md': folded('rep-um'),
+      'skills/rep-dois/SKILL.md': folded('rep-dois'),
+      'skills/rep-dois/refs/guia.md': 'guia',
+      '.cursor/skills/rep-um/SKILL.md': folded('rep-um'),
+    };
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url === 'https://api.github.com/repos/dono/varias/git/trees/HEAD?recursive=1') return Response.json({ tree: Object.keys(raw).map((path) => ({ path, type: 'blob', size: raw[path].length })) });
+      const path = url.replace('https://raw.githubusercontent.com/dono/varias/HEAD/', '');
+      return raw[path] !== undefined ? new Response(raw[path]) : new Response('', { status: 404 });
+    });
+    const r = await importSkillFromUrl('https://github.com/dono/varias');
+    expect(r).toMatchObject({ ok: true, imported: ['rep-um', 'rep-dois'], skipped: [] });
+    const um = await pageByTitle('rep-um');
+    expect(docToMarkdown(um.content)).toMatch(/^Primeira linha da descrição e a segunda\./);
+    const dois = await pageByTitle('rep-dois');
+    expect((await db.select({ path: s.skillFiles.path }).from(s.skillFiles).where(eq(s.skillFiles.pageId, dois.id))).map((f) => f.path)).toEqual(['refs/guia.md']);
+    expect(await importSkillFromUrl('https://github.com/dono/varias')).toEqual({ ok: false, error: 'Nada novo para importar. Já estão no Conhecimento: rep-um, rep-dois.' });
+  });
 });
