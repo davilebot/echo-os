@@ -560,6 +560,8 @@ export const deliveries = pgTable('deliveries', {
   deliveredOn: date('delivered_on').notNull(),
   declaredQty: integer('declared_qty'),
   link: text('link'),
+  /** Sessão: o tema tratado. Lista: uma observação curta. */
+  topic: text('topic'),
   deliveredById: integer('delivered_by_id').notNull().references(() => people.id),
   createdAt: created(),
 });

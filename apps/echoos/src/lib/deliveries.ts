@@ -45,7 +45,7 @@ export async function deliveredByTask(taskIds: number[]) {
 export async function deliveryBlocker(taskId: number): Promise<string | null> {
   const ctx = await deliveryContext(taskId);
   if (!ctx) return null;
-  if (!ctx.count) return `Registre a entrega (${ctx.type.unit}) antes de concluir.`;
+  if (!ctx.count) return ctx.type.tracksItems ? `Registre a entrega (${ctx.type.unit}) antes de concluir.` : `Registre a ${ctx.type.name.toLowerCase()} realizada antes de concluir.`;
   if (ctx.volume && ctx.delivered < ctx.volume) return `Faltam ${ctx.volume - ctx.delivered} ${ctx.type.unit} para fechar o volume do ciclo (${ctx.volume}).`;
   return null;
 }

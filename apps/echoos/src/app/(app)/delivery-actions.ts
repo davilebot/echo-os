@@ -40,23 +40,27 @@ function parseCompanies(text: string) {
  * inclusive quando é registrada depois. Com a lista de CNPJs, a quantidade é a
  * lista; sem ela, vale a quantidade informada.
  */
-export async function recordDelivery(taskId: number, input: { deliveredOn: string; quantity: number | null; link: string; companies: string }): Promise<Result> {
+export async function recordDelivery(taskId: number, input: { deliveredOn: string; quantity: number | null; link: string; companies: string; topic?: string }): Promise<Result> {
   const { me, ok } = await canWork(taskId);
   if (!ok) return { ok: false, error: 'Sem acesso a esta tarefa.' };
   const ctx = await deliveryContext(taskId);
   if (!ctx) return { ok: false, error: 'Esta tarefa não é uma entrega de um serviço contratado.' };
   if (!ISO.test(input.deliveredOn)) return { ok: false, error: 'Informe a data da entrega.' };
   if (input.link && !/^https?:\/\//.test(input.link)) return { ok: false, error: 'O link precisa começar com http.' };
-  const { rows, bad } = parseCompanies(input.companies);
+  // Sessão e outras entregas que não contam itens: uma por registro, com tema.
+  const counted = ctx.type.tracksItems;
+  const { rows, bad } = counted ? parseCompanies(input.companies) : { rows: [], bad: [] };
   if (bad.length) return { ok: false, error: `CNPJ inválido na linha ${bad.join(', ')}. Use 14 números por linha.` };
-  if (!rows.length && !(input.quantity && input.quantity > 0)) return { ok: false, error: `Informe a quantidade de ${ctx.type.unit} ou cole a lista de CNPJs.` };
+  const quantity = counted ? input.quantity : 1;
+  if (!rows.length && !(quantity && quantity > 0)) return { ok: false, error: `Informe a quantidade de ${ctx.type.unit} ou cole a lista de CNPJs.` };
+  if (!counted && !input.topic?.trim()) return { ok: false, error: 'Diga o tema tratado.' };
   const icp = ctx.type.requiresIcp ? await icpOnDate(ctx.accountId, input.deliveredOn) : null;
   if (ctx.type.requiresIcp && !icp) return { ok: false, error: `Não há ICP aprovado valendo em ${shortDate(input.deliveredOn)}. Aprove o ICP antes de registrar a entrega.` };
 
   await db.transaction(async (tx) => {
     const [delivery] = await tx
       .insert(deliveries)
-      .values({ taskId, contractItemId: ctx.contractItemId, typeId: ctx.type.id, icpVersionId: icp?.id ?? null, deliveredOn: input.deliveredOn, declaredQty: rows.length ? null : input.quantity, link: input.link.trim() || null, deliveredById: me.id })
+      .values({ taskId, contractItemId: ctx.contractItemId, typeId: ctx.type.id, icpVersionId: icp?.id ?? null, deliveredOn: input.deliveredOn, declaredQty: rows.length ? null : quantity, link: input.link.trim() || null, topic: input.topic?.trim() || null, deliveredById: me.id })
       .returning({ id: deliveries.id });
     if (rows.length) {
       const known = await tx.select({ id: organizations.id, cnpj: organizations.cnpj }).from(organizations).where(inArray(organizations.cnpj, rows.map((r) => r.cnpj)));
@@ -64,7 +68,7 @@ export async function recordDelivery(taskId: number, input: { deliveredOn: strin
       const created = missing.length ? await tx.insert(organizations).values(missing.map((r) => ({ cnpj: r.cnpj, tradeName: r.name || r.cnpj }))).returning({ id: organizations.id, cnpj: organizations.cnpj }) : [];
       await tx.insert(deliveredItems).values([...known, ...created].map((o) => ({ deliveryId: delivery.id, organizationId: o.id })));
     }
-    await tx.insert(auditLog).values({ entityType: 'tarefa', entityId: taskId, field: 'entrega', after: (rows.length || input.quantity) as never, actorId: me.id });
+    await tx.insert(auditLog).values({ entityType: 'tarefa', entityId: taskId, field: 'entrega', after: (rows.length || quantity) as never, actorId: me.id });
   });
   revalidatePath('/', 'layout');
   return { ok: true };

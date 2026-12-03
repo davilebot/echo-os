@@ -310,7 +310,7 @@ export function TaskPanel() {
             ) : null}
 
             {task.delivery || task.deliveries.length ? (
-              <Section title="Entregas" count={task.deliveries.length} action={task.delivery && !done ? <Button variant="secondary" size="sm" onClick={() => setDelivering((v) => !v)}>Registrar parcial</Button> : null}>
+              <Section title="Entregas" count={task.deliveries.length} action={task.delivery && !done ? <Button variant="secondary" size="sm" onClick={() => setDelivering((v) => !v)}>{task.delivery.counted ? 'Registrar parcial' : 'Registrar sessão'}</Button> : null}>
                 {task.delivery?.volume ? (
                   <div className="grid gap-1.5">
                     <ProgressBar done={Math.min(task.delivery.delivered, task.delivery.volume)} total={task.delivery.volume} label="Entregue no ciclo" />
@@ -326,18 +326,28 @@ export function TaskPanel() {
                     action={(form) =>
                       run(async () => {
                         const q = String(form.get('quantity') ?? '').trim();
-                        const r = await recordDelivery(task.id, { deliveredOn: String(form.get('deliveredOn')), quantity: q ? Number(q) : null, link: String(form.get('link') ?? ''), companies: String(form.get('companies') ?? '') });
+                        const r = await recordDelivery(task.id, { deliveredOn: String(form.get('deliveredOn')), quantity: q ? Number(q) : null, link: String(form.get('link') ?? ''), companies: String(form.get('companies') ?? ''), topic: String(form.get('topic') ?? '') });
                         if (r.ok) setDelivering(false);
                         return r;
-                      }, 'Parcial registrada')
+                      }, task.delivery?.counted ? 'Parcial registrada' : 'Sessão registrada')
                     }
                   >
-                    <div className="grid gap-2 sm:grid-cols-[150px_120px_1fr]">
-                      <input name="deliveredOn" type="date" aria-label="Data da entrega" required defaultValue={new Date().toISOString().slice(0, 10)} className={field} />
-                      <input name="quantity" type="number" min={1} aria-label={`Quantidade de ${task.delivery.unit}`} placeholder="Quantidade" className={field} />
-                      <input name="link" type="url" aria-label="Link do arquivo" placeholder="Link do arquivo (https://)" className={field} />
-                    </div>
-                    <Textarea name="companies" rows={3} aria-label="CNPJs da entrega" placeholder="Opcional: cole um CNPJ por linha, com o nome depois. Assim a repetição entre parciais aparece sozinha e a quantidade sai da lista." />
+                    {task.delivery.counted ? (
+                      <>
+                        <div className="grid gap-2 sm:grid-cols-[150px_120px_1fr]">
+                          <input name="deliveredOn" type="date" aria-label="Data da entrega" required defaultValue={new Date().toISOString().slice(0, 10)} className={field} />
+                          <input name="quantity" type="number" min={1} aria-label={`Quantidade de ${task.delivery.unit}`} placeholder="Quantidade" className={field} />
+                          <input name="link" type="url" aria-label="Link do arquivo" placeholder="Link do arquivo (https://)" className={field} />
+                        </div>
+                        <Textarea name="companies" rows={3} aria-label="CNPJs da entrega" placeholder="Opcional: cole um CNPJ por linha, com o nome depois. Assim a repetição entre parciais aparece sozinha e a quantidade sai da lista." />
+                      </>
+                    ) : (
+                      <div className="grid gap-2 sm:grid-cols-[150px_1fr]">
+                        <input name="deliveredOn" type="date" aria-label="Data em que aconteceu" required defaultValue={new Date().toISOString().slice(0, 10)} className={field} />
+                        <input name="topic" required aria-label="Tema tratado" placeholder="Tema tratado" className={field} />
+                        <input name="link" type="url" aria-label="Link do material" placeholder="Link do material usado (https://)" className={cx(field, 'sm:col-span-2')} />
+                      </div>
+                    )}
                     {task.delivery.requiresIcp ? <p className="text-[12px] text-fg-3">A parcial fica ligada ao ICP aprovado que valia na data da entrega.</p> : null}
                     <div className="flex justify-end gap-2">
                       <Button variant="ghost" onClick={() => setDelivering(false)}>Cancelar</Button>
@@ -353,9 +363,10 @@ export function TaskPanel() {
                       <div key={d.id} className="overflow-hidden rounded-inner ring-1 ring-line-soft">
                         <div className="flex flex-wrap items-center gap-2 bg-sunken px-3 py-2 text-[12.5px]">
                           <b className="font-semibold">{shortDate(d.on)}</b>
-                          <span className="text-fg-3">{qty} {task.delivery?.unit ?? d.type}</span>
+                          {d.topic ? <span>{d.topic}</span> : null}
+                          {task.delivery?.counted !== false ? <span className="text-fg-3">{qty} {task.delivery?.unit ?? d.type}</span> : null}
                           {d.icp ? <span className="text-fg-3">ICP v{d.icp}</span> : null}
-                          {d.link ? <a href={d.link} target="_blank" rel="noreferrer" className="text-accent hover:underline">arquivo</a> : null}
+                          {d.link ? <a href={d.link} target="_blank" rel="noreferrer" className="text-accent hover:underline">{task.delivery?.counted === false ? 'material' : 'arquivo'}</a> : null}
                           {dup ? <Badge tone="amber">{dup === 1 ? '1 repetida' : `${dup} repetidas`}</Badge> : null}
                           {d.review ? <Badge tone={d.review.rejected ? 'amber' : 'green'}>{plural(d.review.approved, 'aprovada', 'aprovadas')}, {plural(d.review.rejected, 'rejeitada', 'rejeitadas')}</Badge> : task.delivery?.requiresReview ? <Badge tone="gray">Sem conferência</Badge> : null}
                           {task.delivery?.requiresReview ? (

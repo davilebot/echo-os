@@ -64,10 +64,11 @@ export type TaskDetail = {
   before: Array<{ id: number; title: string; done: boolean; lag: number }>;
   after: Array<{ id: number; title: string; done: boolean; lag: number }>;
   /** Tarefa de entrega: tipo, volume do ciclo e quanto já foi entregue. */
-  delivery: { type: string; unit: string; requiresIcp: boolean; requiresReview: boolean; volume: number | null; delivered: number } | null;
+  delivery: { type: string; unit: string; counted: boolean; requiresIcp: boolean; requiresReview: boolean; volume: number | null; delivered: number } | null;
   deliveries: Array<{
     id: number;
     icp: number | null;
+    topic: string | null;
     on: string;
     type: string;
     declared: number | null;
@@ -155,7 +156,7 @@ export async function getTaskDetail(taskId: number): Promise<TaskDetail | null> 
       .innerJoin(beforeStatus, eq(beforeStatus.id, beforeTask.statusId))
       .where(eq(taskDependencies.beforeId, taskId)),
     db
-      .select({ id: deliveries.id, on: deliveries.deliveredOn, type: deliveryTypes.name, declared: deliveries.declaredQty, link: deliveries.link, contractItemId: deliveries.contractItemId, icp: icpVersions.number })
+      .select({ id: deliveries.id, on: deliveries.deliveredOn, type: deliveryTypes.name, declared: deliveries.declaredQty, link: deliveries.link, topic: deliveries.topic, contractItemId: deliveries.contractItemId, icp: icpVersions.number })
       .from(deliveries)
       .innerJoin(deliveryTypes, eq(deliveryTypes.id, deliveries.typeId))
       .leftJoin(icpVersions, eq(icpVersions.id, deliveries.icpVersionId))
@@ -242,13 +243,14 @@ export async function getTaskDetail(taskId: number): Promise<TaskDetail | null> 
     blockReasons,
     before: before.map((b) => ({ id: b.id, title: b.title, done: done(b.category), lag: b.lag })),
     after: after.map((b) => ({ id: b.id, title: b.title, done: done(b.category), lag: b.lag })),
-    delivery: ctx ? { type: ctx.type.name, unit: ctx.type.unit, requiresIcp: ctx.type.requiresIcp, requiresReview: ctx.type.requiresReview, volume: ctx.volume, delivered: ctx.delivered } : null,
+    delivery: ctx ? { type: ctx.type.name, unit: ctx.type.unit, counted: ctx.type.tracksItems, requiresIcp: ctx.type.requiresIcp, requiresReview: ctx.type.requiresReview, volume: ctx.volume, delivered: ctx.delivered } : null,
     deliveries: dels.map((d) => {
       const review = reviews.find((r) => r.deliveryId === d.id);
       return {
         id: d.id,
         on: d.on,
         icp: d.icp,
+        topic: d.topic,
         type: d.type,
         declared: d.declared,
         link: d.link,
