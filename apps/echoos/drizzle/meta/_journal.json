@@ -29,6 +29,13 @@
       "when": 1796331266335,
       "tag": "0003_entrega_chave",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796331420167,
+      "tag": "0004_arquivos_da_skill",
+      "breakpoints": true
     }
   ]
 }

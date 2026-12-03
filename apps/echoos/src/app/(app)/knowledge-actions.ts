@@ -5,10 +5,11 @@ import { strFromU8, unzipSync } from 'fflate';
 import { revalidatePath } from 'next/cache';
 
 import { db } from '@/db';
-import { auditLog, environments, pageVersions, pages } from '@/db/schema';
+import { auditLog, environments, pageVersions, pages, skillFiles } from '@/db/schema';
 import { canConfigure, canSeePage } from '@/lib/access';
 import { markdownToDoc, parseSkillFile } from '@/lib/markdown';
 import { getMe } from '@/lib/session';
+import { SKILL_LIMITS, fetchSkillFolder, type SkillFolder } from '@/lib/skill-sources';
 
 type Result = { ok: true } | { ok: false; error: string };
 
@@ -65,43 +66,56 @@ export async function restoreVersion(versionId: number): Promise<Result> {
   return { ok: true };
 }
 
-/**
- * Importa uma skill: um SKILL.md solto ou um .zip com a pasta da skill. Entra
- * na Echo como rascunho para a diretoria revisar e publicar. Os outros arquivos
- * do pacote ficam listados na página; o sistema ainda não guarda arquivos.
- */
-export async function importSkill(form: FormData): Promise<Result & { pageId?: number }> {
+/** Grava a skill: o SKILL.md vira a página (rascunho na Echo) e os outros arquivos ficam guardados com ela. */
+async function saveSkill(folder: SkillFolder, origin: string): Promise<Result & { pageId?: number }> {
   const me = await getMe();
-  const file = form.get('file');
-  if (!(file instanceof File) || !file.size) return { ok: false, error: 'Escolha o arquivo da skill (.md ou .zip).' };
-  if (file.size > 900_000) return { ok: false, error: 'Arquivo grande demais (máximo 900 KB).' };
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  let skillMd: string | null = null;
-  let others: string[] = [];
-  if (file.name.toLowerCase().endsWith('.zip')) {
-    let entries: Record<string, Uint8Array>;
-    try {
-      entries = unzipSync(bytes);
-    } catch {
-      return { ok: false, error: 'Não consegui abrir o .zip.' };
-    }
-    const names = Object.keys(entries).filter((n) => !n.endsWith('/') && !n.startsWith('__MACOSX/'));
-    const main = names.filter((n) => n.split('/').pop() === 'SKILL.md').sort((a, b) => a.length - b.length)[0];
-    if (!main) return { ok: false, error: 'O .zip não tem um SKILL.md.' };
-    skillMd = strFromU8(entries[main]);
-    const root = main.slice(0, -'SKILL.md'.length);
-    others = names.filter((n) => n !== main).map((n) => n.slice(root.length));
-  } else skillMd = new TextDecoder().decode(bytes);
-
-  const { name, description, body } = parseSkillFile(skillMd);
+  const main = folder['SKILL.md'];
+  if (!main) return { ok: false, error: 'Não achei o SKILL.md.' };
+  const paths = Object.keys(folder).filter((p) => p !== 'SKILL.md');
+  if (paths.length + 1 > SKILL_LIMITS.files) return { ok: false, error: `O pacote tem arquivos demais (máximo ${SKILL_LIMITS.files}).` };
+  if (Object.values(folder).reduce((n, b) => n + b.length, 0) > SKILL_LIMITS.bytes) return { ok: false, error: 'O pacote passa de 5 MB.' };
+  const { name, description, body } = parseSkillFile(strFromU8(main));
   if (!name) return { ok: false, error: 'O SKILL.md precisa de um cabeçalho com name.' };
-  const doc = markdownToDoc([description, body, others.length ? `## Arquivos do pacote\n\n${others.map((o) => `- ${o}`).join('\n')}` : ''].filter(Boolean).join('\n\n'));
+  const doc = markdownToDoc([description, body].filter(Boolean).join('\n\n'));
   const [env] = await db.select().from(environments).where(eq(environments.kind, 'empresa')).limit(1);
   if (!env) return { ok: false, error: 'Não há ambiente da Echo para receber a skill.' };
   const [dup] = await db.select({ id: pages.id }).from(pages).where(and(eq(pages.environmentId, env.id), eq(pages.kind, 'skill'), eq(pages.title, name)));
   if (dup) return { ok: false, error: `Já existe a skill "${name}". Abra a página dela para atualizar.` };
-  const [page] = await db.insert(pages).values({ environmentId: env.id, title: name, kind: 'skill', status: 'rascunho', ownerId: me.id, updatedById: me.id, content: doc }).returning({ id: pages.id });
-  await db.insert(auditLog).values({ entityType: 'pagina', entityId: page.id, field: 'skill_importada', after: file.name as never, actorId: me.id });
+  const pageId = await db.transaction(async (tx) => {
+    const [page] = await tx.insert(pages).values({ environmentId: env.id, title: name, kind: 'skill', status: 'rascunho', ownerId: me.id, updatedById: me.id, content: doc }).returning({ id: pages.id });
+    if (paths.length) await tx.insert(skillFiles).values(paths.map((path) => ({ pageId: page.id, path, size: folder[path].length, content: Buffer.from(folder[path]) })));
+    await tx.insert(auditLog).values({ entityType: 'pagina', entityId: page.id, field: 'skill_importada', after: origin as never, actorId: me.id });
+    return page.id;
+  });
   revalidatePath('/conhecimento');
-  return { ok: true, pageId: page.id };
+  return { ok: true, pageId };
+}
+
+/** Importa uma skill enviada: um SKILL.md solto ou um .zip com a pasta da skill. */
+export async function importSkill(form: FormData): Promise<Result & { pageId?: number }> {
+  const file = form.get('file');
+  if (!(file instanceof File) || !file.size) return { ok: false, error: 'Escolha o arquivo da skill (.md ou .zip).' };
+  if (file.size > 900_000) return { ok: false, error: 'Arquivo grande demais para enviar (máximo 900 KB). Use o link do GitHub ou do Hugging Face.' };
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (!file.name.toLowerCase().endsWith('.zip')) return saveSkill({ 'SKILL.md': bytes }, file.name);
+  let entries: Record<string, Uint8Array>;
+  try {
+    entries = unzipSync(bytes);
+  } catch {
+    return { ok: false, error: 'Não consegui abrir o .zip.' };
+  }
+  const names = Object.keys(entries).filter((n) => !n.endsWith('/') && !n.startsWith('__MACOSX/'));
+  const main = names.filter((n) => n.split('/').pop() === 'SKILL.md').sort((a, b) => a.length - b.length)[0];
+  if (!main) return { ok: false, error: 'O .zip não tem um SKILL.md.' };
+  const root = main.slice(0, -'SKILL.md'.length);
+  const folder: SkillFolder = {};
+  for (const n of names) if (n.startsWith(root)) folder[n.slice(root.length)] = entries[n];
+  return saveSkill(folder, file.name);
+}
+
+/** Importa uma skill pelo link da pasta no GitHub ou no Hugging Face (repositório público). */
+export async function importSkillFromUrl(url: string): Promise<Result & { pageId?: number }> {
+  const fetched = await fetchSkillFolder(url);
+  if (!fetched.ok) return fetched;
+  return saveSkill(fetched.files, fetched.source);
 }

@@ -16,3 +16,17 @@ test('publica uma versão do processo e baixa em Markdown', async ({ page }) => 
   const file = await download;
   expect(file.suggestedFilename()).toBe('Processo-de-kickoff.md');
 });
+
+test('importa uma skill em .zip e os arquivos dela ficam na página', async ({ page }, info) => {
+  const { strToU8, zipSync } = await import('fflate');
+  const name = `skill-e2e-${info.project.name}-${Date.now()}`;
+  const zip = zipSync({ [`${name}/SKILL.md`]: strToU8(`---\nname: ${name}\ndescription: Teste de importação.\n---\n\nCorpo da skill.\n`), [`${name}/scripts/rodar.py`]: strToU8('print(1)') });
+  await entrar(page, 'davi@demo.echoos');
+  await page.goto('/conhecimento');
+  await page.getByRole('button', { name: 'Importar skill' }).click();
+  await expect(page.getByLabel(/Link da pasta da skill/)).toBeVisible();
+  await page.getByLabel('Arquivo da skill').setInputFiles({ name: 'skill.zip', mimeType: 'application/zip', buffer: Buffer.from(zip) });
+  await page.waitForURL(/paginas\/\d+/);
+  await expect(page.getByText('Arquivos da skill')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'scripts/rodar.py' })).toBeVisible();
+});

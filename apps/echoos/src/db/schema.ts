@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import {
   bigint,
+  customType,
   boolean,
   date,
   index,
@@ -779,6 +780,21 @@ export const pageVersions = pgTable('page_versions', {
   published: boolean('published').notNull().default(false),
   createdAt: created(),
 });
+
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => 'bytea' });
+
+/** Arquivos que acompanham uma skill (scripts, referências, modelos), pelo caminho dentro da pasta da skill. */
+export const skillFiles = pgTable(
+  'skill_files',
+  {
+    id: serial('id').primaryKey(),
+    pageId: integer('page_id').notNull().references(() => pages.id, { onDelete: 'cascade' }),
+    path: text('path').notNull(),
+    size: integer('size').notNull(),
+    content: bytea('content').notNull(),
+  },
+  (t) => [uniqueIndex('skill_files_path').on(t.pageId, t.path)],
+);
 
 /** Origem → destino. Gera backlinks e o grafo. */
 export const mentions = pgTable(
