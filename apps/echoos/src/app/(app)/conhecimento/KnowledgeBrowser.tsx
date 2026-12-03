@@ -13,6 +13,7 @@ import { relativeTime } from '@/lib/format';
 import { PAGE_KINDS, PAGE_STATUS, kindIcon, kindLabel, type Area, type PageStatus } from '@/lib/knowledge';
 import { AreaOptions, DeletePageSheet } from './parts';
 import { archivePage, createArea, createKnowledgePage, deleteArea, deletePage, moveArea, renameArea, updatePageMeta } from './actions';
+import { ImportSkill } from './ImportSkill';
 
 export type KnowledgeRow = {
   id: number;
@@ -114,10 +115,13 @@ export function KnowledgeBrowser({ areas, rows, canManage }: { areas: Area[]; ro
       <PageHeader
         title="Conhecimento"
         actions={
-          <Button capsule onClick={() => setDialog({ type: 'nova' })}>
-            <Icon name="mais" />
-            Nova página
-          </Button>
+          <>
+            <ImportSkill />
+            <Button capsule onClick={() => setDialog({ type: 'nova' })}>
+              <Icon name="mais" />
+              Nova página
+            </Button>
+          </>
         }
       />
       <div className="mx-auto grid w-full max-w-[1180px] grid-cols-[minmax(0,1fr)] gap-6 px-5 pt-4 pb-36 md:grid-cols-[220px_minmax(0,1fr)] md:px-12">

@@ -6,7 +6,7 @@ import { addStep, deleteStep, moveStep } from '@/app/(app)/service-actions';
 import { cx } from '@/components/cx';
 import { Icon } from '@/components/icons';
 import { shortDate } from '@/lib/format';
-import { days, Inserter, KIND, previewDates, StepForm, type EditorStep, type Option, type Run } from './routine-parts';
+import { days, repeatLabel, Inserter, KIND, previewDates, StepForm, type EditorStep, type Option, type Run } from './routine-parts';
 
 /* Geometria do canvas, em px na escala 1. */
 const W = 236;
@@ -40,7 +40,7 @@ export function RoutineCanvas({ routineId, steps, types, people, who, run }: { r
     steps.forEach((st, i) => {
       const j = index(st.jumpToStepId);
       if (st.kind === 'decisao' && j >= 0) raw.push({ from: i, to: j, side: 'baixo', label: 'Não' });
-      if (st.kind === 'repetir' && j >= 0) raw.push({ from: i, to: j, side: 'cima', label: `Novo ciclo em ${days(st.delayDays)}` });
+      if (st.kind === 'repetir' && j >= 0) raw.push({ from: i, to: j, side: 'cima', label: `Novo ciclo ${repeatLabel(st)}` });
     });
     const out: Arc[] = [];
     for (const side of ['baixo', 'cima'] as const) {
@@ -206,7 +206,7 @@ export function RoutineCanvas({ routineId, steps, types, people, who, run }: { r
                     </span>
                     <span className="mt-2 line-clamp-2 text-[14px] leading-snug font-medium">{st.kind === 'repetir' ? `Volta ao passo ${index(st.jumpToStepId) + 1 || 1}` : st.title}</span>
                     <span className="mt-auto truncate text-[12px] text-fg-3">
-                      {st.kind === 'repetir' ? `depois de ${days(st.delayDays)}` : [p ? `Dia ${p.offset}` : null, st.kind === 'passo' ? type : null, person, st.checklist.length ? `${st.checklist.length} no checklist` : null].filter(Boolean).join(' · ')}
+                      {st.kind === 'repetir' ? repeatLabel(st) : [p ? `Dia ${p.offset}` : null, st.parallel ? 'em paralelo' : null, st.kind === 'passo' ? type : null, person, st.checklist.length ? `${st.checklist.length} no checklist` : null].filter(Boolean).join(' · ')}
                     </span>
                   </button>
                 );

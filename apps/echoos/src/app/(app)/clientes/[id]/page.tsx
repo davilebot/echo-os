@@ -20,10 +20,12 @@ import { RoutineTrack } from '@/components/routines/RoutineTrack';
 import { db } from '@/db';
 import { services as servicesTable } from '@/db/schema';
 import { routineTracks } from '@/lib/routine-engine';
-import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { ClientActions, EditContractButton } from '@/components/clients/ClientForms';
 import { healthSignals, taxonomyValues } from '@/db/schema';
-import { AddService, OwnerSelect } from './ServiceControls';
+import { AddService, OwnerSelect, VolumeInput } from './ServiceControls';
+import { IcpActions, type IcpDraftView } from '@/components/clients/IcpForms';
+import { icpHistory, DIMENSIONS, type Criterion, type IcpVersion } from '@/lib/icp';
 
 
 const TABS = [
@@ -175,7 +177,7 @@ export default async function ClientePage({ params, searchParams }: { params: Pr
                         <td className="px-5 py-2.5 tabular-nums">{shortDate(d.on)}</td>
                         <td className="px-3 py-2.5">{d.type}</td>
                         <td className="px-3 py-2.5">{d.service}</td>
-                        <td className="px-3 py-2.5 text-right tabular-nums">{d.count}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums">{d.declared ?? d.count}</td>
                         <td className="px-3 py-2.5">{d.reviewed ? <Badge tone={d.rejected ? 'amber' : 'green'}>{d.rejected ? `${d.rejected} rejeitadas` : 'Aprovada'}</Badge> : <Badge>Aguardando</Badge>}</td>
                         <td className="px-5 py-2.5"><Link href={`?aba=entregas&tarefa=${d.taskId}`} scroll={false} className="hover:underline">{d.task}</Link></td>
                       </tr>
@@ -197,50 +199,9 @@ export default async function ClientePage({ params, searchParams }: { params: Pr
 
 
         {tab === 'icp' ? (
-          detail.icp ? (
-            <Card
-              title={`ICP versão ${detail.icp.number}`}
-              actions={<Badge tone={detail.icp.status === 'vigente' ? 'green' : 'gray'} dot>{detail.icp.status === 'vigente' ? 'Vigente' : detail.icp.status}</Badge>}
-              footer={detail.icp.approvedOn ? `Aprovado por ${detail.icp.approver ?? 'cliente'} em ${longDate(detail.icp.approvedOn)}. ${plural(detail.icp.versions, 'versão', 'versões')} no histórico.` : 'Ainda não aprovado pelo cliente.'}
-            >
-              <div className="grid gap-4 md:grid-cols-2">
-                {Object.entries(DIMENSION_LABEL).map(([dim, label]) => {
-                  const list = detail.icp!.criteria.filter((c) => c.dimension === dim);
-                  if (!list.length) return null;
-                  return (
-                    <div key={dim}>
-                      <h3 className="mb-1.5 text-[12px] font-medium text-fg-3">{label}</h3>
-                      <div className="flex flex-wrap gap-1">
-                        {list.map((c) => <Badge key={c.value} tone={c.operator === 'excluir' ? 'red' : c.operator === 'obrigatorio' ? 'brand' : 'gray'}>{c.operator === 'excluir' ? 'Sem ' : ''}{c.value}</Badge>)}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-              {detail.icp.contactsPerCompany ? <p className="mt-4 text-[13px]">Até <b>{detail.icp.contactsPerCompany}</b> contatos por empresa.</p> : null}
-              {detail.icp.grayArea ? (
-                <div className="mt-4 rounded-inner bg-warn-soft px-4 py-3 text-[13px]">
-                  <b className="font-semibold">Zona cinzenta:</b> {detail.icp.grayArea}
-                </div>
-              ) : null}
-              {detail.icp.examples.length ? (
-                <>
-                  <h3 className="mt-5 mb-2 text-[13px] font-semibold">Exemplos</h3>
-                  <ul className="grid gap-1 text-[13px]">
-                    {detail.icp.examples.map((e) => (
-                      <li key={e.name} className="flex gap-2">
-                        <Badge tone={e.verdict === 'entra' ? 'green' : 'red'}>{e.verdict === 'entra' ? 'Entra' : 'Fica fora'}</Badge>
-                        <b className="font-medium">{e.name}</b>
-                        <span className="text-fg-3">{e.reason}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              ) : null}
-            </Card>
-          ) : (
-            <EmptyState icon="alvo" title="Sem ICP" description="O ICP é estruturado por segmento, região, porte e cargo, com versão e aprovação do cliente." />
-          )
+          <Suspense>
+            <IcpTab id={id} contacts={detail.contacts.map((c) => ({ id: c.id, name: c.name }))} />
+          </Suspense>
         ) : null}
 
         {tab === 'historico' ? (
@@ -489,6 +450,7 @@ async function ServicesTab({ id, detail, money$, today, me }: { id: number; deta
                     <b className="min-w-0 flex-1 font-medium">{i.service}</b>
                     <span className="text-fg-3">desde {shortDate(i.startOn)}{i.endOn ? ` até ${shortDate(i.endOn)}` : ''}</span>
                     {money$ ? <span className="tabular-nums">{money(i.amountCents)} <span className="text-fg-3">{BILLING_LABEL[i.billing]}</span></span> : null}
+                    {i.unit ? <VolumeInput itemId={i.id} volume={i.volume} unit={i.unit} /> : null}
                   </li>
                 ))}
               </ul>
@@ -560,6 +522,118 @@ async function ServicesTab({ id, detail, money$, today, me }: { id: number; deta
           </section>
         );
       })}
+    </div>
+  );
+}
+
+const OPERATOR_LABEL: Record<string, string> = { incluir: 'Buscar', excluir: 'Excluir', obrigatorio: 'Obrigatório' };
+const ICP_STATUS: Record<string, { label: string; tone: 'green' | 'gray' | 'amber' }> = { vigente: { label: 'Vigente', tone: 'green' }, rascunho: { label: 'Rascunho', tone: 'amber' }, substituida: { label: 'Substituída', tone: 'gray' } };
+
+function CriteriaView({ criteria }: { criteria: Criterion[] }) {
+  if (!criteria.length) return <p className="text-[13px] text-fg-4">Nenhum critério ainda.</p>;
+  return (
+    <div className="grid gap-4 md:grid-cols-2">
+      {Object.entries(DIMENSION_LABEL).map(([dim, label]) => {
+        const list = criteria.filter((c) => c.dimension === dim);
+        if (!list.length) return null;
+        return (
+          <div key={dim}>
+            <h3 className="mb-1.5 text-[12px] font-medium text-fg-3">{label}</h3>
+            <div className="flex flex-wrap gap-1">
+              {list.map((c) => <Badge key={c.operator + c.value} tone={c.operator === 'excluir' ? 'red' : c.operator === 'obrigatorio' ? 'brand' : 'gray'}>{c.operator === 'excluir' ? 'Sem ' : c.operator === 'obrigatorio' ? 'Precisa: ' : ''}{c.value}</Badge>)}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function VersionCard({ v, contacts }: { v: IcpVersion; contacts: Array<{ id: number; name: string }> }) {
+  const status = ICP_STATUS[v.status];
+  const approver = contacts.find((c) => c.id === v.approvedByContactId)?.name ?? 'cliente';
+  return (
+    <Card
+      title={`ICP versão ${v.number}`}
+      actions={<Badge tone={status.tone} dot>{status.label}</Badge>}
+      footer={v.approvedOn ? `Aprovado por ${approver} em ${longDate(v.approvedOn)}, valendo desde ${longDate(v.effectiveOn!)}.` : 'Ainda não aprovado pelo cliente.'}
+    >
+      {v.reason ? <p className="mb-4 text-[13px] text-fg-3">Motivo: {v.reason}</p> : null}
+      <CriteriaView criteria={v.criteria} />
+      {v.examples.length ? (
+        <div className="mt-4 grid gap-3 md:grid-cols-2">
+          {(['entra', 'fica_fora'] as const).map((verdict) => {
+            const list = v.examples.filter((e) => e.verdict === verdict);
+            if (!list.length) return null;
+            return (
+              <div key={verdict}>
+                <h3 className="mb-1.5 text-[12px] font-medium text-fg-3">{verdict === 'entra' ? 'Exemplos que entram' : 'Exemplos que ficam fora'}</h3>
+                <ul className="grid gap-1 text-[13px]">
+                  {list.map((e) => <li key={e.name}><b className="font-medium">{e.name}</b>{e.reason ? <span className="text-fg-3">. {e.reason}</span> : null}</li>)}
+                </ul>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+      {v.contactsPerCompany ? <p className="mt-4 text-[13px]">Até <b>{v.contactsPerCompany}</b> contatos por empresa.</p> : null}
+      {v.grayArea ? (
+        <div className="mt-4 rounded-inner bg-warn-soft px-4 py-3 text-[13px]">
+          <b className="font-semibold">Zona cinzenta:</b> {v.grayArea}
+        </div>
+      ) : null}
+      {v.evidenceUrl ? <a href={v.evidenceUrl} target="_blank" rel="noreferrer" className="mt-4 inline-block text-[13px] text-accent hover:underline">Ver a evidência da aprovação</a> : null}
+    </Card>
+  );
+}
+
+function Changes({ changes }: { changes: NonNullable<IcpVersion['changes']> }) {
+  const line = (c: Criterion) => `${DIMENSION_LABEL[c.dimension]} · ${OPERATOR_LABEL[c.operator]}: ${c.value}`;
+  if (!changes.added.length && !changes.removed.length) return <span className="text-fg-4">Critérios iguais aos da versão anterior.</span>;
+  return (
+    <span className="flex flex-wrap gap-1">
+      {changes.added.map((c) => <Badge key={`+${line(c)}`} tone="green">+ {line(c)}</Badge>)}
+      {changes.removed.map((c) => <Badge key={`-${line(c)}`} tone="red">− {line(c)}</Badge>)}
+    </span>
+  );
+}
+
+async function IcpTab({ id, contacts }: { id: number; contacts: Array<{ id: number; name: string }> }) {
+  const [history, values] = await Promise.all([
+    icpHistory(id),
+    db.select({ taxonomy: taxonomyValues.taxonomy, label: taxonomyValues.label }).from(taxonomyValues).where(and(inArray(taxonomyValues.taxonomy, DIMENSIONS), eq(taxonomyValues.active, true))).orderBy(asc(taxonomyValues.label)),
+  ]);
+  const draft = history.find((v) => v.status === 'rascunho') ?? null;
+  const current = history.find((v) => v.status === 'vigente') ?? null;
+  const older = history.filter((v) => v.status === 'substituida');
+  const suggestions: Record<string, string[]> = {};
+  for (const v of values) (suggestions[v.taxonomy] ??= []).push(v.label);
+  const draftView: IcpDraftView | null = draft ? { id: draft.id, reason: draft.reason, grayArea: draft.grayArea, contactsPerCompany: draft.contactsPerCompany, criteria: draft.criteria, examples: draft.examples } : null;
+  return (
+    <div className="grid gap-4">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <IcpActions accountId={id} hasCurrent={Boolean(current)} draft={draftView} contacts={contacts} suggestions={suggestions} />
+      </div>
+      {draft ? (
+        <>
+          <VersionCard v={draft} contacts={contacts} />
+          {draft.changes ? <div className="px-1 text-[13px]"><Changes changes={draft.changes} /></div> : null}
+        </>
+      ) : null}
+      {current ? <VersionCard v={current} contacts={contacts} /> : null}
+      {!draft && !current ? <EmptyState icon="alvo" title="Sem ICP" description="O ICP é estruturado por segmento, região, porte e cargo, com versão e aprovação do cliente." /> : null}
+      {older.length || (current?.changes && current.number > 1) ? (
+        <Card title="Histórico de versões">
+          <ul className="grid gap-3 text-[13px]">
+            {[current, ...older].filter((v): v is IcpVersion => Boolean(v)).map((v) => (
+              <li key={v.id} className="grid gap-1">
+                <span><b className="font-medium">Versão {v.number}</b> <span className="text-fg-3">· {ICP_STATUS[v.status].label}{v.effectiveOn ? `, desde ${shortDate(v.effectiveOn)}` : ''}{v.reason ? `. ${v.reason}` : ''}</span></span>
+                {v.changes ? <Changes changes={v.changes} /> : <span className="text-fg-4">Primeira versão.</span>}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      ) : null}
     </div>
   );
 }

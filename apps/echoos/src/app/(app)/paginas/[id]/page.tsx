@@ -1,15 +1,16 @@
-import { and, asc, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 
 import { savePage } from '@/app/(app)/task-actions';
 import { BlockEditor } from '@/components/editor/BlockEditor';
 import { db } from '@/db';
-import { accounts, environments, mentions, organizations, pages, people, tasks } from '@/db/schema';
+import { accounts, environments, mentions, organizations, pageVersions, pages, people, skillFiles, tasks } from '@/db/schema';
 import { canSeePage } from '@/lib/access';
 import { areaName, type Area } from '@/lib/knowledge';
 import { relativeTime } from '@/lib/format';
 import { getMe } from '@/lib/session';
+import { PageActions, RestoreButton } from './PageActions';
 import { PageMenu, PageProperties } from './PageProperties';
 import { TitleInput } from './TitleInput';
 
@@ -21,9 +22,11 @@ export default async function PaginaPage({ params }: { params: Promise<{ id: str
   const { page } = row;
   if (!(await canSeePage(me, page.id))) notFound();
 
-  const [back, out] = await Promise.all([
+  const [back, out, versions, files] = await Promise.all([
     db.select({ type: mentions.sourceType, id: mentions.sourceId }).from(mentions).where(and(eq(mentions.targetType, 'pagina'), eq(mentions.targetId, id))),
     db.select({ type: mentions.targetType, id: mentions.targetId }).from(mentions).where(and(eq(mentions.sourceType, 'pagina'), eq(mentions.sourceId, id))),
+    db.select({ id: pageVersions.id, number: pageVersions.number, at: pageVersions.createdAt, author: people.name }).from(pageVersions).leftJoin(people, eq(people.id, pageVersions.authorId)).where(eq(pageVersions.pageId, id)).orderBy(desc(pageVersions.number)),
+    page.kind === 'skill' ? db.select({ path: skillFiles.path, size: skillFiles.size }).from(skillFiles).where(eq(skillFiles.pageId, id)).orderBy(asc(skillFiles.path)) : [],
   ]);
   const ids = (list: typeof back, type: string) => list.filter((m) => m.type === type).map((m) => m.id);
   const [backPages, backTasks, outAccounts] = await Promise.all([
@@ -74,8 +77,39 @@ export default async function PaginaPage({ params }: { params: Promise<{ id: str
           edited={relativeTime(page.updatedAt)}
           clientBound={Boolean(client)}
         />
+        <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-fg-3">
+          {versions[0] ? <span>Versão {versions[0].number} publicada {relativeTime(versions[0].at)}</span> : <span>Nunca publicada</span>}
+          <PageActions pageId={page.id} isSkill={page.kind === 'skill'} />
+        </div>
       </div>
       <BlockEditor initial={page.content} onSave={savePage.bind(null, page.id)} className="min-h-[40vh] text-[15px]" />
+      {files.length ? (
+        <section className="grid gap-2 border-t border-line-soft pt-5">
+          <h2 className="text-[12px] font-medium text-fg-3">Arquivos da skill</h2>
+          <ul className="grid gap-1 text-[13px]">
+            {files.map((f) => (
+              <li key={f.path} className="flex items-center gap-3">
+                <a href={`/paginas/${page.id}/arquivo?caminho=${encodeURIComponent(f.path)}`} className="font-mono text-[12.5px] text-accent hover:underline">{f.path}</a>
+                <span className="ml-auto text-fg-4">{f.size < 1024 ? `${f.size} B` : `${Math.ceil(f.size / 1024)} KB`}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      {versions.length ? (
+        <section className="grid gap-2 border-t border-line-soft pt-5">
+          <h2 className="text-[12px] font-medium text-fg-3">Versões publicadas</h2>
+          <ul className="grid gap-1 text-[13px]">
+            {versions.map((v) => (
+              <li key={v.id} className="flex items-center gap-3">
+                <b className="font-medium">Versão {v.number}</b>
+                <span className="text-fg-3">{v.author ?? 'alguém'}, {relativeTime(v.at)}</span>
+                <span className="ml-auto"><RestoreButton versionId={v.id} number={v.number} /></span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       {backPages.length || backTasks.length || outAccounts.length ? (
         <section className="grid gap-3 border-t border-line-soft pt-5">
           {outAccounts.length ? (

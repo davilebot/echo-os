@@ -14,9 +14,9 @@ import { money, todayISO } from '@/lib/format';
 import { parseMoney } from '@/lib/parse-money';
 
 type Option = { id: number; name: string };
-const field = 'h-10 w-full rounded-ctl bg-sunken px-3 text-[13.5px] outline-none ring-1 ring-line ring-inset focus:ring-accent-mark';
+export const field = 'h-10 w-full rounded-ctl bg-sunken px-3 text-[13.5px] outline-none ring-1 ring-line ring-inset focus:ring-accent-mark';
 
-function Label({ text, children, className }: { text: string; children: ReactNode; className?: string }) {
+export function Label({ text, children, className }: { text: string; children: ReactNode; className?: string }) {
   return (
     <label className={cx('grid content-start gap-2', className)}>
       <span className="text-[12.5px] text-fg-3">{text}</span>
@@ -26,7 +26,7 @@ function Label({ text, children, className }: { text: string; children: ReactNod
 }
 
 /** Painel que abre por cima, em vez de mandar para outra tela. */
-function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   // Portal: o cabeçalho tem desfoque, que prenderia o "fixed" dentro dele.
   return createPortal(
     <div className="fixed inset-0 z-[70] grid place-items-end md:place-items-center" role="dialog" aria-label={title}>

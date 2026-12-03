@@ -10,7 +10,7 @@ import { useToast } from '@/components/toast';
 import { Badge, SegmentedControl } from '@/components/ui';
 import { shortDate } from '@/lib/format';
 import { RoutineCanvas } from './RoutineCanvas';
-import { days, Inserter, previewDates, StepForm, type EditorStep, type Option, type Result, type Run } from './routine-parts';
+import { days, repeatLabel, Inserter, previewDates, StepForm, type EditorStep, type Option, type Result, type Run } from './routine-parts';
 
 export type { EditorStep } from './routine-parts';
 
@@ -108,14 +108,14 @@ function RoutineList({ routine, steps, types, people, who, run }: { routine: { i
           const prev = i === 0 ? 'da assinatura' : 'do passo anterior';
           return (
             <div key={st.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)]">
-              <Connector>{st.kind === 'repetir' ? null : st.delayDays === 0 ? `no mesmo dia ${prev}` : `${days(st.delayDays)} depois ${prev}`}</Connector>
+              <Connector>{st.kind === 'repetir' ? null : st.parallel ? `em paralelo, ${days(st.delayDays)} depois do mesmo ponto` : st.delayDays === 0 ? `no mesmo dia ${prev}` : `${days(st.delayDays)} depois ${prev}`}</Connector>
               <section className={cx('rounded-card bg-surface shadow-surface', open && 'ring-2 ring-accent-mark', st.kind === 'decisao' && 'border-l-4 border-lilac', st.kind === 'repetir' && 'border-l-4 border-blue-mark')}>
                 <div className="flex items-center gap-3 px-4 py-3">
                   <span className={cx('grid size-7 shrink-0 place-items-center text-[12px] font-semibold', st.kind === 'decisao' ? 'rotate-45 rounded-[6px] bg-lilac-soft text-lilac' : 'rounded-full bg-fill text-fg-2')}>
                     <span className={cx(st.kind === 'decisao' && '-rotate-45')}>{i + 1}</span>
                   </span>
                   <button type="button" onClick={() => setOpenId(open ? null : st.id)} className="min-w-0 flex-1 cursor-pointer text-left">
-                    <span className="block truncate text-[14px] font-medium">{st.kind === 'repetir' ? `Repetir: volta ao ${stepName(st.jumpToStepId) ?? 'início'} depois de ${st.delayDays} dias` : st.title}</span>
+                    <span className="block truncate text-[14px] font-medium">{st.kind === 'repetir' ? `Repetir: volta ao ${stepName(st.jumpToStepId) ?? 'início'}, ${repeatLabel(st)}` : st.title}</span>
                     <span className="block truncate text-[12px] text-fg-3">
                       {st.kind === 'decisao'
                         ? `Sim: segue para o passo ${i + 2}. Não: ${st.jumpToStepId ? `vai para o ${stepName(st.jumpToStepId)}` : 'encerra a rotina'}.`

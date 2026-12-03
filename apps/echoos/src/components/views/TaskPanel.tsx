@@ -10,7 +10,8 @@ import { cx } from '@/components/cx';
 import { BlockEditor } from '@/components/editor/BlockEditor';
 import { Icon } from '@/components/icons';
 import { useToast } from '@/components/toast';
-import { Badge, Button, Select, Textarea } from '@/components/ui';
+import { Badge, Button, ProgressBar, Select, Textarea } from '@/components/ui';
+import { recordDelivery, reviewDelivery } from '@/app/(app)/delivery-actions';
 import { cnpjLabel, dueLabel, initials, plural, relativeTime, shortDate } from '@/lib/format';
 
 type Result = { ok: true } | { ok: false; error: string };
@@ -24,6 +25,7 @@ function Prop({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+const field = 'h-9 w-full rounded-ctl bg-surface px-3 text-[13px] outline-none ring-1 ring-line ring-inset focus:ring-accent-mark';
 const quiet = 'h-8 w-full cursor-pointer rounded-ctl bg-transparent px-2 text-[13px] hover:bg-hover focus:bg-sunken focus:outline-none';
 
 function Section({ title, count, children, action }: { title: string; count?: number; children: ReactNode; action?: ReactNode }) {
@@ -54,6 +56,8 @@ export function TaskPanel() {
   const [missing, setMissing] = useState(false);
   const [pending, startTransition] = useTransition();
   const [blocking, setBlocking] = useState(false);
+  const [delivering, setDelivering] = useState(false);
+  const [reviewing, setReviewing] = useState<number | null>(null);
   const [comment, setComment] = useState('');
   const [newCheck, setNewCheck] = useState('');
 
@@ -305,29 +309,101 @@ export function TaskPanel() {
               </Section>
             ) : null}
 
-            {task.deliveries.length ? (
-              <Section title="Entregas" count={task.deliveries.length}>
+            {task.delivery || task.deliveries.length ? (
+              <Section title="Entregas" count={task.deliveries.length} action={task.delivery && !done ? <Button variant="secondary" size="sm" onClick={() => setDelivering((v) => !v)}>{task.delivery.counted ? 'Registrar parcial' : 'Registrar sessão'}</Button> : null}>
+                {task.delivery?.volume ? (
+                  <div className="grid gap-1.5">
+                    <ProgressBar done={Math.min(task.delivery.delivered, task.delivery.volume)} total={task.delivery.volume} label="Entregue no ciclo" />
+                    <p className="text-[12.5px] text-fg-3">
+                      {task.delivery.delivered} de {task.delivery.volume} {task.delivery.unit} no ciclo.{' '}
+                      {task.delivery.delivered >= task.delivery.volume ? <b className="font-medium text-fg">Volume fechado.</b> : <>Saldo: <b className="font-medium text-fg">{task.delivery.volume - task.delivery.delivered}</b>.</>}
+                    </p>
+                  </div>
+                ) : null}
+                {delivering && task.delivery ? (
+                  <form
+                    className="grid gap-2 rounded-inner bg-sunken p-3"
+                    action={(form) =>
+                      run(async () => {
+                        const q = String(form.get('quantity') ?? '').trim();
+                        const r = await recordDelivery(task.id, { deliveredOn: String(form.get('deliveredOn')), quantity: q ? Number(q) : null, link: String(form.get('link') ?? ''), companies: String(form.get('companies') ?? ''), topic: String(form.get('topic') ?? ''), requestKey: String(form.get('requestKey') ?? '') });
+                        if (r.ok) setDelivering(false);
+                        return r;
+                      }, task.delivery?.counted ? 'Parcial registrada' : 'Sessão registrada')
+                    }
+                  >
+                    <input type="hidden" name="requestKey" defaultValue={crypto.randomUUID()} />
+                    {task.delivery.counted ? (
+                      <>
+                        <div className="grid gap-2 sm:grid-cols-[150px_120px_1fr]">
+                          <input name="deliveredOn" type="date" aria-label="Data da entrega" required defaultValue={new Date().toISOString().slice(0, 10)} className={field} />
+                          <input name="quantity" type="number" min={1} aria-label={`Quantidade de ${task.delivery.unit}`} placeholder="Quantidade" className={field} />
+                          <input name="link" type="url" aria-label="Link do arquivo" placeholder="Link do arquivo (https://)" className={field} />
+                        </div>
+                        <Textarea name="companies" rows={3} aria-label="CNPJs da entrega" placeholder="Opcional: cole um CNPJ por linha, com o nome depois. Assim a repetição entre parciais aparece sozinha e a quantidade sai da lista." />
+                      </>
+                    ) : (
+                      <div className="grid gap-2 sm:grid-cols-[150px_1fr]">
+                        <input name="deliveredOn" type="date" aria-label="Data em que aconteceu" required defaultValue={new Date().toISOString().slice(0, 10)} className={field} />
+                        <input name="topic" required aria-label="Tema tratado" placeholder="Tema tratado" className={field} />
+                        <input name="link" type="url" aria-label="Link do material" placeholder="Link do material usado (https://)" className={cx(field, 'sm:col-span-2')} />
+                      </div>
+                    )}
+                    {task.delivery.requiresIcp ? <p className="text-[12px] text-fg-3">A parcial fica ligada ao ICP aprovado que valia na data da entrega.</p> : null}
+                    <div className="flex justify-end gap-2">
+                      <Button variant="ghost" onClick={() => setDelivering(false)}>Cancelar</Button>
+                      <Button type="submit" disabled={pending}>Registrar</Button>
+                    </div>
+                  </form>
+                ) : null}
                 <div className="grid gap-3">
                   {task.deliveries.map((d) => {
                     const dup = d.items.filter((i) => i.duplicate).length;
+                    const qty = d.declared ?? d.items.filter((i) => i.status !== 'rejeitado').length;
                     return (
                       <div key={d.id} className="overflow-hidden rounded-inner ring-1 ring-line-soft">
                         <div className="flex flex-wrap items-center gap-2 bg-sunken px-3 py-2 text-[12.5px]">
-                          <b className="font-semibold">{d.type}</b>
-                          <span className="text-fg-3">{shortDate(d.on)}</span>
-                          <span className="text-fg-3">{d.items.length} empresas{d.declared && d.declared !== d.items.length ? ` (declarado ${d.declared})` : ''}</span>
+                          <b className="font-semibold">{shortDate(d.on)}</b>
+                          {d.topic ? <span>{d.topic}</span> : null}
+                          {task.delivery?.counted !== false ? <span className="text-fg-3">{qty} {task.delivery?.unit ?? d.type}</span> : null}
+                          {d.icp ? <span className="text-fg-3">ICP v{d.icp}</span> : null}
+                          {d.link ? <a href={d.link} target="_blank" rel="noreferrer" className="text-accent hover:underline">{task.delivery?.counted === false ? 'material' : 'arquivo'}</a> : null}
                           {dup ? <Badge tone="amber">{dup === 1 ? '1 repetida' : `${dup} repetidas`}</Badge> : null}
-                          {d.review ? <Badge tone={d.review.rejected ? 'amber' : 'green'}>{plural(d.review.approved, 'aprovada', 'aprovadas')}, {plural(d.review.rejected, 'rejeitada', 'rejeitadas')}</Badge> : <Badge tone="gray">Sem revisão</Badge>}
+                          {d.review ? <Badge tone={d.review.rejected ? 'amber' : 'green'}>{plural(d.review.approved, 'aprovada', 'aprovadas')}, {plural(d.review.rejected, 'rejeitada', 'rejeitadas')}</Badge> : task.delivery?.requiresReview ? <Badge tone="gray">Sem conferência</Badge> : null}
+                          {task.delivery?.requiresReview ? (
+                            <button type="button" onClick={() => setReviewing(reviewing === d.id ? null : d.id)} className="ml-auto cursor-pointer font-medium text-accent hover:underline">Conferir</button>
+                          ) : null}
                         </div>
-                        <ul className="max-h-56 overflow-y-auto text-[12.5px]">
-                          {[...d.items].sort((x, y) => Number(y.duplicate) - Number(x.duplicate)).map((i) => (
-                            <li key={i.id} className="flex items-center gap-2 border-t border-line-soft px-3 py-1.5 first:border-t-0">
-                              <span className={cx('truncate', i.status === 'rejeitado' && 'text-fg-3 line-through')}>{i.name}</span>
-                              <span className="shrink-0 text-fg-4 tabular-nums">{cnpjLabel(i.cnpj)}</span>
-                              {i.duplicate ? <Badge tone="amber" className="ml-auto">Já entregue</Badge> : i.status === 'rejeitado' ? <Badge tone="red" className="ml-auto">Rejeitada</Badge> : null}
-                            </li>
-                          ))}
-                        </ul>
+                        {reviewing === d.id ? (
+                          <form
+                            className="grid gap-2 border-t border-line-soft p-3"
+                            action={(form) =>
+                              run(async () => {
+                                const r = await reviewDelivery(d.id, { approved: Number(form.get('approved') || 0), rejected: Number(form.get('rejected') || 0), note: String(form.get('note') ?? '') });
+                                if (r.ok) setReviewing(null);
+                                return r;
+                              }, 'Conferência registrada')
+                            }
+                          >
+                            <div className="grid grid-cols-2 gap-2">
+                              <input name="approved" type="number" min={0} aria-label="Aprovadas" placeholder="Aprovadas" defaultValue={d.review?.approved ?? qty} className={field} />
+                              <input name="rejected" type="number" min={0} aria-label="Rejeitadas" placeholder="Rejeitadas" defaultValue={d.review?.rejected ?? 0} className={field} />
+                            </div>
+                            <input name="note" aria-label="Observação da conferência" placeholder="O que apareceu na conferência" defaultValue={d.review?.note ?? ''} className={field} />
+                            <div className="flex justify-end"><Button type="submit" size="sm" disabled={pending}>Salvar conferência</Button></div>
+                          </form>
+                        ) : null}
+                        {d.items.length ? (
+                          <ul className="max-h-56 overflow-y-auto text-[12.5px]">
+                            {[...d.items].sort((x, y) => Number(y.duplicate) - Number(x.duplicate)).map((i) => (
+                              <li key={i.id} className="flex items-center gap-2 border-t border-line-soft px-3 py-1.5">
+                                <span className={cx('truncate', i.status === 'rejeitado' && 'text-fg-3 line-through')}>{i.name}</span>
+                                <span className="shrink-0 text-fg-4 tabular-nums">{cnpjLabel(i.cnpj)}</span>
+                                {i.duplicate ? <Badge tone="amber" className="ml-auto">Já entregue</Badge> : i.status === 'rejeitado' ? <Badge tone="red" className="ml-auto">Rejeitada</Badge> : null}
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
                       </div>
                     );
                   })}

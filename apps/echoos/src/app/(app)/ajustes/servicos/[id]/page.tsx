@@ -46,7 +46,7 @@ export default async function ServicoPage({ params, searchParams }: { params: Pr
           <RoutineEditor
             key={current.id}
             routine={{ id: current.id, name: current.name, audience: current.audience }}
-            steps={steps.map((st) => ({ id: st.id, position: st.position, kind: st.kind, title: st.title, delayDays: st.delayDays, taskTypeId: st.taskTypeId, assignee: st.assignee, assigneeId: st.assigneeId, jumpToStepId: st.jumpToStepId, endsOnboarding: st.endsOnboarding, checklist: st.checklist }))}
+            steps={steps.map((st) => ({ id: st.id, position: st.position, kind: st.kind, title: st.title, delayDays: st.delayDays, taskTypeId: st.taskTypeId, assignee: st.assignee, assigneeId: st.assigneeId, jumpToStepId: st.jumpToStepId, endsOnboarding: st.endsOnboarding, checklist: st.checklist, parallel: st.parallel, cadence: st.cadence }))}
             types={types.filter((t) => t.key !== 'decisao').map(({ id, name }) => ({ id, name }))}
             people={team}
           />

@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import {
   bigint,
+  customType,
   boolean,
   date,
   index,
@@ -386,6 +387,13 @@ export const projectTemplates = pgTable(
 export type StepKind = 'passo' | 'decisao' | 'repetir';
 
 /**
+ * apos_conclusao: N dias depois que o ciclo fecha.
+ * mesmo_dia: a entrega do próximo ciclo cai no mesmo dia do mês, mesmo se a anterior atrasou.
+ * apos_primeira_entrega: o próximo ciclo começa N dias depois da primeira parcial, sem esperar o saldo fechar.
+ */
+export type Cadence = 'apos_conclusao' | 'mesmo_dia' | 'apos_primeira_entrega';
+
+/**
  * Um passo da rotina, em ordem. Passo vira tarefa; decisão vira uma pergunta de
  * sim ou não (sim segue, não pula para outro passo ou encerra); repetir volta
  * para um passo anterior e abre o próximo ciclo. O prazo conta a partir da
@@ -406,6 +414,10 @@ export const templateSteps = pgTable('template_steps', {
   /** Decisão: para onde vai no "não" (vazio encerra). Repetir: para onde volta. */
   jumpToStepId: integer('jump_to_step_id'),
   endsOnboarding: boolean('ends_onboarding').notNull().default(false),
+  /** Passo em paralelo: conta do mesmo ponto que o passo anterior e a rotina segue sem esperar por ele. */
+  parallel: boolean('parallel').notNull().default(false),
+  /** Repetir: de onde conta o próximo ciclo. */
+  cadence: text('cadence').$type<Cadence>().notNull().default('apos_conclusao'),
 });
 
 export const projects = pgTable('projects', {
@@ -578,6 +590,10 @@ export const deliveries = pgTable('deliveries', {
   deliveredOn: date('delivered_on').notNull(),
   declaredQty: integer('declared_qty'),
   link: text('link'),
+  /** Sessão: o tema tratado. Lista: uma observação curta. */
+  topic: text('topic'),
+  /** Chave gerada quando o formulário abre: o mesmo envio repetido não vira outra parcial. */
+  requestKey: text('request_key').unique(),
   deliveredById: integer('delivered_by_id').notNull().references(() => people.id),
   createdAt: created(),
 });
@@ -786,6 +802,21 @@ export const pageVersions = pgTable('page_versions', {
   published: boolean('published').notNull().default(false),
   createdAt: created(),
 });
+
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => 'bytea' });
+
+/** Arquivos que acompanham uma skill (scripts, referências, modelos), pelo caminho dentro da pasta da skill. */
+export const skillFiles = pgTable(
+  'skill_files',
+  {
+    id: serial('id').primaryKey(),
+    pageId: integer('page_id').notNull().references(() => pages.id, { onDelete: 'cascade' }),
+    path: text('path').notNull(),
+    size: integer('size').notNull(),
+    content: bytea('content').notNull(),
+  },
+  (t) => [uniqueIndex('skill_files_path').on(t.pageId, t.path)],
+);
 
 /** Origem → destino. Gera backlinks e o grafo. */
 export const mentions = pgTable(

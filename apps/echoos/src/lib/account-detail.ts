@@ -49,10 +49,12 @@ export async function accountDetail(accountId: number) {
       .orderBy(desc(accountContacts.primary), asc(contacts.name)),
     db.select().from(contracts).where(eq(contracts.accountId, accountId)).orderBy(desc(contracts.startOn)),
     db
-      .select({ id: contractItems.id, contractId: contractItems.contractId, service: services.name, short: services.shortName, billing: contractItems.billing, amountCents: contractItems.amountCents, volume: contractItems.volumePerCycle, phase: contractItems.phase, startOn: contractItems.startOn, endOn: contractItems.endOn })
+      .select({ id: contractItems.id, contractId: contractItems.contractId, service: services.name, short: services.shortName, billing: contractItems.billing, amountCents: contractItems.amountCents, volume: contractItems.volumePerCycle, unit: deliveryTypes.unit, phase: contractItems.phase, startOn: contractItems.startOn, endOn: contractItems.endOn })
       .from(contractItems)
       .innerJoin(contracts, eq(contracts.id, contractItems.contractId))
       .innerJoin(services, eq(services.id, contractItems.serviceId))
+      // Só entregas contadas por item (listas) têm volume por ciclo.
+      .leftJoin(deliveryTypes, and(eq(deliveryTypes.id, services.deliveryTypeId), eq(deliveryTypes.tracksItems, true)))
       .where(eq(contracts.accountId, accountId)),
     db
       .select({ id: contractChanges.id, contractId: contractChanges.contractId, kind: contractChanges.kind, on: contractChanges.effectiveOn, before: contractChanges.beforeCents, after: contractChanges.afterCents, note: contractChanges.note })

@@ -17,6 +17,13 @@ Precisa de Node 20 ou mais novo e PostgreSQL 16.
 
 Acessos de demonstração (senha `echoos-demo-2026`): davi@demo.echoos (diretoria), luiz@demo.echoos (gestor), carla@demo.echoos (gestora de treinamento), rafael@demo.echoos (comercial).
 
+## Testes
+
+Os testes rodam contra um Postgres de verdade, com a mesma base fictícia da demonstração (Horizonte e Aurora). Cada arquivo de teste recebe uma cópia limpa dessa base e pode criar os próprios clientes fictícios com `tests/support/factory.ts`.
+
+1. Tenha um usuário do Postgres que possa criar bancos.
+2. `TEST_DATABASE_URL=postgres://USUARIO:SENHA@localhost:5432/postgres npm test`
+
 ## Em produção
 
 Passo a passo do Easypanel em [docs/DEPLOY_EASYPANEL.md](docs/DEPLOY_EASYPANEL.md). O container aplica as migrações (`scripts/migrate.ts`), configura um banco vazio com o primeiro acesso da diretoria (`SEED_MODE=base`) e liga o app.

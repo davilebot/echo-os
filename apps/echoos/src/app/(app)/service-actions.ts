@@ -5,7 +5,7 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 
 import { db } from '@/db';
-import { accounts, auditLog, contractItems, memberships, people, contracts, projectTemplates, projects, services, statuses, taskTypes, tasks, templateSteps, type Billing, type RoutineAudience, type StepKind } from '@/db/schema';
+import { accounts, auditLog, contractItems, memberships, people, contracts, projectTemplates, projects, services, statuses, taskTypes, tasks, templateSteps, type Billing, type Cadence, type RoutineAudience, type StepKind } from '@/db/schema';
 import { canConfigure } from '@/lib/access';
 import { provisionItem } from '@/lib/routine-engine';
 import { getMe } from '@/lib/session';
@@ -41,6 +41,18 @@ export async function addService(input: { accountId: number; serviceId: number; 
   await db.insert(auditLog).values({ entityType: 'contrato', entityId: contract.id, field: 'servico_adicionado', after: input.serviceId as never, actorId: me.id });
   revalidatePath('/', 'layout');
   return { ok: true, projectId: result.projectId, created: result.tasks.length };
+}
+
+/** Volume combinado por ciclo (ex.: 100 empresas). Vazio tira a meta. */
+export async function setItemVolume(itemId: number, volume: number | null): Promise<Result> {
+  const me = await getMe();
+  const [row] = await db.select({ ownerId: accounts.ownerId, accountId: accounts.id }).from(contractItems).innerJoin(contracts, eq(contracts.id, contractItems.contractId)).innerJoin(accounts, eq(accounts.id, contracts.accountId)).where(eq(contractItems.id, itemId));
+  if (!row || (me.role !== 'diretoria' && row.ownerId !== me.id)) return { ok: false, error: 'Só a diretoria ou o dono da conta muda o contrato.' };
+  if (volume !== null && (!Number.isInteger(volume) || volume < 1 || volume > 100_000)) return { ok: false, error: 'Volume por ciclo: um número inteiro a partir de 1.' };
+  await db.update(contractItems).set({ volumePerCycle: volume }).where(eq(contractItems.id, itemId));
+  await db.insert(auditLog).values({ entityType: 'conta', entityId: row.accountId, field: 'volume_ciclo', after: volume as never, actorId: me.id });
+  revalidatePath(`/clientes/${row.accountId}`);
+  return { ok: true };
 }
 
 /** Troca quem cuida do serviço nesta conta e passa as tarefas abertas para a pessoa. */
@@ -140,10 +152,11 @@ export async function addStep(routineId: number, afterPosition: number, kind: St
   return { ok: true };
 }
 
-export async function updateStep(stepId: number, patch: { title?: string; delayDays?: number; taskTypeId?: number | null; assignee?: 'titular' | 'pessoa'; assigneeId?: number | null; jumpToStepId?: number | null; endsOnboarding?: boolean; checklist?: Array<{ text: string; required: boolean }> }): Promise<Result> {
+export async function updateStep(stepId: number, patch: { title?: string; delayDays?: number; taskTypeId?: number | null; assignee?: 'titular' | 'pessoa'; assigneeId?: number | null; jumpToStepId?: number | null; endsOnboarding?: boolean; checklist?: Array<{ text: string; required: boolean }>; parallel?: boolean; cadence?: Cadence }): Promise<Result> {
   await admin();
   if (patch.title !== undefined && !patch.title.trim()) return { ok: false, error: 'Dê um nome ao passo.' };
   if (patch.delayDays !== undefined && (patch.delayDays < 0 || patch.delayDays > 365)) return { ok: false, error: 'Prazo entre 0 e 365 dias.' };
+  if (patch.cadence !== undefined && !['apos_conclusao', 'mesmo_dia', 'apos_primeira_entrega'].includes(patch.cadence)) return { ok: false, error: 'Cadência inválida.' };
   if (patch.jumpToStepId) {
     const both = await db.select({ templateId: templateSteps.templateId }).from(templateSteps).where(inArray(templateSteps.id, [stepId, patch.jumpToStepId]));
     if (both.length !== 2 || both[0].templateId !== both[1].templateId) return { ok: false, error: 'O destino precisa ser um passo desta rotina.' };
