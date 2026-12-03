@@ -13,7 +13,7 @@ export default defineConfig({
   globalSetup: './e2e/global-setup.ts',
   fullyParallel: false,
   workers: 1,
-  timeout: 240_000,
+  timeout: 90_000,
   expect: { timeout: 30_000 },
   use: { baseURL: `http://localhost:${port}`, trace: 'retain-on-failure', launchOptions: { executablePath } },
   projects: [

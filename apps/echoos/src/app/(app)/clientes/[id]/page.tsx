@@ -23,7 +23,7 @@ import { routineTracks } from '@/lib/routine-engine';
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { ClientActions, EditContractButton } from '@/components/clients/ClientForms';
 import { healthSignals, taxonomyValues } from '@/db/schema';
-import { AddService, OwnerSelect } from './ServiceControls';
+import { AddService, OwnerSelect, VolumeInput } from './ServiceControls';
 import { IcpActions, type IcpDraftView } from '@/components/clients/IcpForms';
 import { icpHistory, DIMENSIONS, type Criterion, type IcpVersion } from '@/lib/icp';
 
@@ -177,7 +177,7 @@ export default async function ClientePage({ params, searchParams }: { params: Pr
                         <td className="px-5 py-2.5 tabular-nums">{shortDate(d.on)}</td>
                         <td className="px-3 py-2.5">{d.type}</td>
                         <td className="px-3 py-2.5">{d.service}</td>
-                        <td className="px-3 py-2.5 text-right tabular-nums">{d.count}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums">{d.declared ?? d.count}</td>
                         <td className="px-3 py-2.5">{d.reviewed ? <Badge tone={d.rejected ? 'amber' : 'green'}>{d.rejected ? `${d.rejected} rejeitadas` : 'Aprovada'}</Badge> : <Badge>Aguardando</Badge>}</td>
                         <td className="px-5 py-2.5"><Link href={`?aba=entregas&tarefa=${d.taskId}`} scroll={false} className="hover:underline">{d.task}</Link></td>
                       </tr>
@@ -450,6 +450,7 @@ async function ServicesTab({ id, detail, money$, today, me }: { id: number; deta
                     <b className="min-w-0 flex-1 font-medium">{i.service}</b>
                     <span className="text-fg-3">desde {shortDate(i.startOn)}{i.endOn ? ` até ${shortDate(i.endOn)}` : ''}</span>
                     {money$ ? <span className="tabular-nums">{money(i.amountCents)} <span className="text-fg-3">{BILLING_LABEL[i.billing]}</span></span> : null}
+                    {i.unit ? <VolumeInput itemId={i.id} volume={i.volume} unit={i.unit} /> : null}
                   </li>
                 ))}
               </ul>

@@ -28,6 +28,7 @@ import { redirect } from 'next/navigation';
 import { addDays, todayISO } from '@/lib/format';
 import { advanceRoutine } from '@/lib/routine-engine';
 import { getMe, type Me } from '@/lib/session';
+import { deliveryBlocker } from '@/lib/deliveries';
 
 type Result = { ok: true } | { ok: false; error: string };
 
@@ -106,7 +107,7 @@ async function completionBlocker(taskId: number): Promise<string | null> {
   if (open.n) return open.n === 1 ? 'Falta um item obrigatório do checklist.' : `Faltam ${open.n} itens obrigatórios do checklist.`;
   const [block] = await db.select({ id: taskBlocks.id }).from(taskBlocks).where(and(eq(taskBlocks.taskId, taskId), isNull(taskBlocks.resolvedAt)));
   if (block) return 'A tarefa está bloqueada. Resolva o bloqueio antes de concluir.';
-  return null;
+  return deliveryBlocker(taskId);
 }
 
 /**

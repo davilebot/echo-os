@@ -43,6 +43,18 @@ export async function addService(input: { accountId: number; serviceId: number; 
   return { ok: true, projectId: result.projectId, created: result.tasks.length };
 }
 
+/** Volume combinado por ciclo (ex.: 100 empresas). Vazio tira a meta. */
+export async function setItemVolume(itemId: number, volume: number | null): Promise<Result> {
+  const me = await getMe();
+  const [row] = await db.select({ ownerId: accounts.ownerId, accountId: accounts.id }).from(contractItems).innerJoin(contracts, eq(contracts.id, contractItems.contractId)).innerJoin(accounts, eq(accounts.id, contracts.accountId)).where(eq(contractItems.id, itemId));
+  if (!row || (me.role !== 'diretoria' && row.ownerId !== me.id)) return { ok: false, error: 'Só a diretoria ou o dono da conta muda o contrato.' };
+  if (volume !== null && (!Number.isInteger(volume) || volume < 1 || volume > 100_000)) return { ok: false, error: 'Volume por ciclo: um número inteiro a partir de 1.' };
+  await db.update(contractItems).set({ volumePerCycle: volume }).where(eq(contractItems.id, itemId));
+  await db.insert(auditLog).values({ entityType: 'conta', entityId: row.accountId, field: 'volume_ciclo', after: volume as never, actorId: me.id });
+  revalidatePath(`/clientes/${row.accountId}`);
+  return { ok: true };
+}
+
 /** Troca quem cuida do serviço nesta conta e passa as tarefas abertas para a pessoa. */
 export async function setServiceOwner(projectId: number, ownerId: number): Promise<Result> {
   const me = await getMe();

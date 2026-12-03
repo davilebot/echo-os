@@ -1,0 +1,87 @@
+'use server';
+
+import { and, eq, inArray } from 'drizzle-orm';
+import { revalidatePath } from 'next/cache';
+
+import { db } from '@/db';
+import { auditLog, deliveredItems, deliveries, deliveryReviews, organizations, tasks } from '@/db/schema';
+import { visibleProjectIds } from '@/lib/access';
+import { deliveryContext } from '@/lib/deliveries';
+import { shortDate } from '@/lib/format';
+import { icpOnDate } from '@/lib/icp';
+import { getMe } from '@/lib/session';
+
+type Result = { ok: true } | { ok: false; error: string };
+const ISO = /^\d{4}-\d{2}-\d{2}$/;
+
+async function canWork(taskId: number) {
+  const me = await getMe();
+  const [task] = await db.select({ projectId: tasks.projectId }).from(tasks).where(eq(tasks.id, taskId));
+  const visible = await visibleProjectIds(me);
+  return { me, ok: Boolean(task) && (visible === 'all' || visible.includes(task.projectId)) };
+}
+
+/** Uma linha por empresa: CNPJ e, se quiser, o nome depois (separado por ; , tab ou espaço). */
+function parseCompanies(text: string) {
+  const rows: Array<{ cnpj: string; name: string }> = [];
+  const bad: number[] = [];
+  text.split('\n').forEach((line, i) => {
+    if (!line.trim()) return;
+    const match = line.trim().match(/^([\d./-]{14,18})[\s;,\t]*(.*)$/);
+    const cnpj = match?.[1].replace(/\D/g, '') ?? '';
+    if (cnpj.length !== 14) bad.push(i + 1);
+    else if (!rows.some((r) => r.cnpj === cnpj)) rows.push({ cnpj, name: match![2].trim() });
+  });
+  return { rows, bad };
+}
+
+/**
+ * Registra uma parcial. A parcial fica presa ao ICP que valia na data da entrega,
+ * inclusive quando é registrada depois. Com a lista de CNPJs, a quantidade é a
+ * lista; sem ela, vale a quantidade informada.
+ */
+export async function recordDelivery(taskId: number, input: { deliveredOn: string; quantity: number | null; link: string; companies: string }): Promise<Result> {
+  const { me, ok } = await canWork(taskId);
+  if (!ok) return { ok: false, error: 'Sem acesso a esta tarefa.' };
+  const ctx = await deliveryContext(taskId);
+  if (!ctx) return { ok: false, error: 'Esta tarefa não é uma entrega de um serviço contratado.' };
+  if (!ISO.test(input.deliveredOn)) return { ok: false, error: 'Informe a data da entrega.' };
+  if (input.link && !/^https?:\/\//.test(input.link)) return { ok: false, error: 'O link precisa começar com http.' };
+  const { rows, bad } = parseCompanies(input.companies);
+  if (bad.length) return { ok: false, error: `CNPJ inválido na linha ${bad.join(', ')}. Use 14 números por linha.` };
+  if (!rows.length && !(input.quantity && input.quantity > 0)) return { ok: false, error: `Informe a quantidade de ${ctx.type.unit} ou cole a lista de CNPJs.` };
+  const icp = ctx.type.requiresIcp ? await icpOnDate(ctx.accountId, input.deliveredOn) : null;
+  if (ctx.type.requiresIcp && !icp) return { ok: false, error: `Não há ICP aprovado valendo em ${shortDate(input.deliveredOn)}. Aprove o ICP antes de registrar a entrega.` };
+
+  await db.transaction(async (tx) => {
+    const [delivery] = await tx
+      .insert(deliveries)
+      .values({ taskId, contractItemId: ctx.contractItemId, typeId: ctx.type.id, icpVersionId: icp?.id ?? null, deliveredOn: input.deliveredOn, declaredQty: rows.length ? null : input.quantity, link: input.link.trim() || null, deliveredById: me.id })
+      .returning({ id: deliveries.id });
+    if (rows.length) {
+      const known = await tx.select({ id: organizations.id, cnpj: organizations.cnpj }).from(organizations).where(inArray(organizations.cnpj, rows.map((r) => r.cnpj)));
+      const missing = rows.filter((r) => !known.some((k) => k.cnpj === r.cnpj));
+      const created = missing.length ? await tx.insert(organizations).values(missing.map((r) => ({ cnpj: r.cnpj, tradeName: r.name || r.cnpj }))).returning({ id: organizations.id, cnpj: organizations.cnpj }) : [];
+      await tx.insert(deliveredItems).values([...known, ...created].map((o) => ({ deliveryId: delivery.id, organizationId: o.id })));
+    }
+    await tx.insert(auditLog).values({ entityType: 'tarefa', entityId: taskId, field: 'entrega', after: (rows.length || input.quantity) as never, actorId: me.id });
+  });
+  revalidatePath('/', 'layout');
+  return { ok: true };
+}
+
+/** Conferência interna de uma parcial: quantas passaram e quantas não. Conferir de novo substitui. */
+export async function reviewDelivery(deliveryId: number, input: { approved: number; rejected: number; note: string }): Promise<Result> {
+  const [delivery] = await db.select().from(deliveries).where(eq(deliveries.id, deliveryId));
+  if (!delivery) return { ok: false, error: 'Entrega não encontrada.' };
+  const { me, ok } = await canWork(delivery.taskId);
+  if (!ok) return { ok: false, error: 'Sem acesso a esta entrega.' };
+  if (![input.approved, input.rejected].every((n) => Number.isInteger(n) && n >= 0) || input.approved + input.rejected === 0) return { ok: false, error: 'Informe quantas foram aprovadas e quantas rejeitadas.' };
+  const today = new Date().toISOString().slice(0, 10);
+  await db.transaction(async (tx) => {
+    await tx.delete(deliveryReviews).where(and(eq(deliveryReviews.deliveryId, deliveryId)));
+    await tx.insert(deliveryReviews).values({ deliveryId, reviewerId: me.id, reviewedOn: today, approved: input.approved, rejected: input.rejected, note: input.note.trim() || null });
+  });
+  revalidatePath('/', 'layout');
+  return { ok: true };
+}

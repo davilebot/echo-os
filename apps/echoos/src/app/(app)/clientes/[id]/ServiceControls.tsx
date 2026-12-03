@@ -3,7 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 
-import { addService, setServiceOwner } from '@/app/(app)/service-actions';
+import { addService, setItemVolume, setServiceOwner } from '@/app/(app)/service-actions';
 import { useToast } from '@/components/toast';
 import { Button } from '@/components/ui';
 import type { Billing } from '@/db/schema';
@@ -84,5 +84,34 @@ export function AddService({ accountId, ownerId, services, people }: { accountId
         <Button type="submit" disabled={pending}>{pending ? 'Disparando a rotina…' : 'Adicionar e disparar a rotina'}</Button>
       </div>
     </form>
+  );
+}
+
+/** Volume por ciclo do serviço contratado. Salva ao sair do campo. */
+export function VolumeInput({ itemId, volume, unit }: { itemId: number; volume: number | null; unit: string }) {
+  const router = useRouter();
+  const toast = useToast();
+  const [, start] = useTransition();
+  return (
+    <label className="flex items-center gap-1.5 text-[12.5px] text-fg-3">
+      <input
+        type="number"
+        min={1}
+        aria-label={`Volume por ciclo, em ${unit}`}
+        defaultValue={volume ?? ''}
+        placeholder="sem meta"
+        onBlur={(e) => {
+          const next = e.target.value ? Number(e.target.value) : null;
+          if (next === volume) return;
+          start(async () => {
+            const r = await setItemVolume(itemId, next);
+            toast(r.ok ? 'Volume do ciclo salvo.' : r.error);
+            router.refresh();
+          });
+        }}
+        className="h-8 w-20 rounded-ctl bg-surface px-2 text-right text-[13px] tabular-nums outline-none ring-1 ring-line ring-inset focus:ring-accent-mark"
+      />
+      {unit} por ciclo
+    </label>
   );
 }
