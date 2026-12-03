@@ -46,6 +46,17 @@ describe('entregas parciais', () => {
     expect(r.ok).toBe(false);
   });
 
+  it('o mesmo envio repetido, inclusive ao mesmo tempo, grava uma parcial só', async () => {
+    const { taskId } = await readyToDeliver({ icpFrom: '2026-11-01' });
+    const input = { deliveredOn: '2026-11-10', quantity: null, link: '', companies: cnpjs(5, 500), requestKey: 'form-abc' };
+    const results = await Promise.all([recordDelivery(taskId, input), recordDelivery(taskId, input)]);
+    expect(results).toEqual([{ ok: true }, { ok: true }]);
+    expect(await recordDelivery(taskId, input)).toEqual({ ok: true });
+    const rows = await db.select().from(s.deliveries).where(eq(s.deliveries.taskId, taskId));
+    expect(rows).toHaveLength(1);
+    expect(await db.select().from(s.deliveredItems).where(eq(s.deliveredItems.deliveryId, rows[0].id))).toHaveLength(5);
+  });
+
   it('parcial fica presa ao ICP da data, e o saldo do ciclo trava a conclusão', async () => {
     const { taskId } = await readyToDeliver({ icpFrom: '2026-11-01' });
     expect((await completeTask(taskId)).ok).toBe(false);

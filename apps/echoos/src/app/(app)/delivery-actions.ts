@@ -41,7 +41,7 @@ function parseCompanies(text: string) {
  * inclusive quando é registrada depois. Com a lista de CNPJs, a quantidade é a
  * lista; sem ela, vale a quantidade informada.
  */
-export async function recordDelivery(taskId: number, input: { deliveredOn: string; quantity: number | null; link: string; companies: string; topic?: string }): Promise<Result> {
+export async function recordDelivery(taskId: number, input: { deliveredOn: string; quantity: number | null; link: string; companies: string; topic?: string; requestKey?: string }): Promise<Result> {
   const { me, ok } = await canWork(taskId);
   if (!ok) return { ok: false, error: 'Sem acesso a esta tarefa.' };
   const ctx = await deliveryContext(taskId);
@@ -59,11 +59,14 @@ export async function recordDelivery(taskId: number, input: { deliveredOn: strin
   if (ctx.type.requiresIcp && !icp) return { ok: false, error: `Não há ICP aprovado valendo em ${shortDate(input.deliveredOn)}. Aprove o ICP antes de registrar a entrega.` };
 
   const first = ctx.count === 0;
-  await db.transaction(async (tx) => {
+  const saved = await db.transaction(async (tx) => {
+    // Clique duplo ou reenvio do mesmo formulário: a chave repetida não grava de novo.
     const [delivery] = await tx
       .insert(deliveries)
-      .values({ taskId, contractItemId: ctx.contractItemId, typeId: ctx.type.id, icpVersionId: icp?.id ?? null, deliveredOn: input.deliveredOn, declaredQty: rows.length ? null : quantity, link: input.link.trim() || null, topic: input.topic?.trim() || null, deliveredById: me.id })
+      .values({ taskId, contractItemId: ctx.contractItemId, typeId: ctx.type.id, icpVersionId: icp?.id ?? null, deliveredOn: input.deliveredOn, declaredQty: rows.length ? null : quantity, link: input.link.trim() || null, topic: input.topic?.trim() || null, requestKey: input.requestKey || null, deliveredById: me.id })
+      .onConflictDoNothing({ target: deliveries.requestKey })
       .returning({ id: deliveries.id });
+    if (!delivery) return false;
     if (rows.length) {
       const known = await tx.select({ id: organizations.id, cnpj: organizations.cnpj }).from(organizations).where(inArray(organizations.cnpj, rows.map((r) => r.cnpj)));
       const missing = rows.filter((r) => !known.some((k) => k.cnpj === r.cnpj));
@@ -71,7 +74,9 @@ export async function recordDelivery(taskId: number, input: { deliveredOn: strin
       await tx.insert(deliveredItems).values([...known, ...created].map((o) => ({ deliveryId: delivery.id, organizationId: o.id })));
     }
     await tx.insert(auditLog).values({ entityType: 'tarefa', entityId: taskId, field: 'entrega', after: (rows.length || quantity) as never, actorId: me.id });
+    return true;
   });
+  if (!saved) return { ok: true };
   // A primeira parcial pode abrir o próximo ciclo (cadência "após a primeira parcial").
   if (first) await openCycleOnFirstDelivery(db, taskId, input.deliveredOn, me.id);
   revalidatePath('/', 'layout');

@@ -573,6 +573,8 @@ export const deliveries = pgTable('deliveries', {
   link: text('link'),
   /** Sessão: o tema tratado. Lista: uma observação curta. */
   topic: text('topic'),
+  /** Chave gerada quando o formulário abre: o mesmo envio repetido não vira outra parcial. */
+  requestKey: text('request_key').unique(),
   deliveredById: integer('delivered_by_id').notNull().references(() => people.id),
   createdAt: created(),
 });

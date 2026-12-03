@@ -326,12 +326,13 @@ export function TaskPanel() {
                     action={(form) =>
                       run(async () => {
                         const q = String(form.get('quantity') ?? '').trim();
-                        const r = await recordDelivery(task.id, { deliveredOn: String(form.get('deliveredOn')), quantity: q ? Number(q) : null, link: String(form.get('link') ?? ''), companies: String(form.get('companies') ?? ''), topic: String(form.get('topic') ?? '') });
+                        const r = await recordDelivery(task.id, { deliveredOn: String(form.get('deliveredOn')), quantity: q ? Number(q) : null, link: String(form.get('link') ?? ''), companies: String(form.get('companies') ?? ''), topic: String(form.get('topic') ?? ''), requestKey: String(form.get('requestKey') ?? '') });
                         if (r.ok) setDelivering(false);
                         return r;
                       }, task.delivery?.counted ? 'Parcial registrada' : 'Sessão registrada')
                     }
                   >
+                    <input type="hidden" name="requestKey" defaultValue={crypto.randomUUID()} />
                     {task.delivery.counted ? (
                       <>
                         <div className="grid gap-2 sm:grid-cols-[150px_120px_1fr]">
