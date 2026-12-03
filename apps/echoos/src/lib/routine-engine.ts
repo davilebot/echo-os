@@ -26,7 +26,7 @@ async function firstStatus(db: DB) {
 }
 
 async function decisionType(db: DB) {
-  const [row] = await db.select().from(s.taskTypes).where(eq(s.taskTypes.name, 'Decisão'));
+  const [row] = await db.select().from(s.taskTypes).where(eq(s.taskTypes.key, 'decisao'));
   return row?.id;
 }
 

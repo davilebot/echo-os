@@ -8,7 +8,7 @@ test('publica uma versão do processo e baixa em Markdown', async ({ page }) => 
   await page.getByRole('link', { name: /Processo de kickoff/ }).first().click();
   await page.waitForURL(/paginas\/\d+/);
   await page.getByRole('button', { name: 'Publicar versão' }).click();
-  await expect(page.getByText(/versão \d+ publicada/).first()).toBeVisible();
+  await expect(page.getByText(/versão \d+ publicada/i).first()).toBeVisible();
   await expect(page.getByText('Versões publicadas')).toBeVisible();
 
   const download = page.waitForEvent('download');

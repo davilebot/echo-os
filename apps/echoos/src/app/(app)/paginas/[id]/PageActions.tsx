@@ -3,11 +3,11 @@
 import { useRouter } from 'next/navigation';
 import { useTransition } from 'react';
 
-import { discontinuePage, publishPage, restoreVersion } from '@/app/(app)/knowledge-actions';
+import { publishPage, restoreVersion } from '@/app/(app)/knowledge-actions';
 import { useToast } from '@/components/toast';
 import { Button } from '@/components/ui';
 
-export function PageActions({ pageId, isSkill, status }: { pageId: number; isSkill: boolean; status: string }) {
+export function PageActions({ pageId, isSkill }: { pageId: number; isSkill: boolean }) {
   const [pending, start] = useTransition();
   const toast = useToast();
   const router = useRouter();
@@ -28,22 +28,6 @@ export function PageActions({ pageId, isSkill, status }: { pageId: number; isSki
       </Button>
       <a href={`/paginas/${pageId}/exportar`} className="inline-flex h-8 items-center rounded-ctl px-3 text-[13px] font-medium text-fg-2 hover:bg-hover">Baixar .md</a>
       {isSkill ? <a href={`/paginas/${pageId}/exportar?formato=zip`} className="inline-flex h-8 items-center rounded-ctl px-3 text-[13px] font-medium text-fg-2 hover:bg-hover">Baixar skill (.zip)</a> : null}
-      {status !== 'descontinuada' ? (
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={pending}
-          onClick={() =>
-            start(async () => {
-              const r = await discontinuePage(pageId);
-              toast(r.ok ? 'Página descontinuada.' : r.error);
-              router.refresh();
-            })
-          }
-        >
-          Descontinuar
-        </Button>
-      ) : null}
     </div>
   );
 }

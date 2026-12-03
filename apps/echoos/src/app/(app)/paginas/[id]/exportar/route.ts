@@ -5,7 +5,7 @@ import { db } from '@/db';
 import { skillFiles } from '@/db/schema';
 
 import { canSeePage } from '@/lib/access';
-import { firstParagraph, officialContent } from '@/lib/knowledge';
+import { firstParagraph, officialContent } from '@/lib/page-versions';
 import { docToMarkdown, skillFile } from '@/lib/markdown';
 import { getMe } from '@/lib/session';
 

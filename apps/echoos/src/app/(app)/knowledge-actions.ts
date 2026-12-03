@@ -43,17 +43,6 @@ export async function publishPage(pageId: number, note: string): Promise<Result 
   return { ok: true, number };
 }
 
-export async function discontinuePage(pageId: number): Promise<Result> {
-  const { me, row } = await pageFor(pageId);
-  if (!row) return { ok: false, error: 'Página não encontrada.' };
-  if ((needsDirector(row) || row.env?.kind !== 'pessoal') && !canConfigure(me) && row.page.ownerId !== me.id) return { ok: false, error: 'Só o dono da página ou a diretoria descontinua.' };
-  await db.update(pages).set({ status: 'descontinuada' }).where(eq(pages.id, pageId));
-  await db.insert(auditLog).values({ entityType: 'pagina', entityId: pageId, field: 'descontinuada', actorId: me.id });
-  revalidatePath(`/paginas/${pageId}`);
-  revalidatePath('/conhecimento');
-  return { ok: true };
-}
-
 /** Traz o texto de uma versão de volta para a página. Não publica: a pessoa revisa e publica. */
 export async function restoreVersion(versionId: number): Promise<Result> {
   const [version] = await db.select().from(pageVersions).where(eq(pageVersions.id, versionId));

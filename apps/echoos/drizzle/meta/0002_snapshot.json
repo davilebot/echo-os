@@ -1,6 +1,6 @@
 {
-  "id": "1be617d4-8e06-459e-ad3b-d17a9392c397",
-  "prevId": "b998295f-769d-476e-900b-27451ef1c6e3",
+  "id": "6e55e05b-8077-45bb-a894-6ce33124a344",
+  "prevId": "7ac4d259-8e98-4cf1-b418-0223620424be",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1322,12 +1322,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "topic": {
-          "name": "topic",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "delivered_by_id": {
           "name": "delivered_by_id",
           "type": "integer",
@@ -1630,6 +1624,13 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": false
+        },
+        "position": {
+          "name": "position",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
         }
       },
       "indexes": {},
@@ -3769,6 +3770,12 @@
           "notNull": true,
           "default": 1
         },
+        "archived_at": {
+          "name": "archived_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -4938,6 +4945,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "icon": {
           "name": "icon",
           "type": "text",
@@ -5001,6 +5014,13 @@
           "nullsNotDistinct": false,
           "columns": [
             "name"
+          ]
+        },
+        "task_types_key_unique": {
+          "name": "task_types_key_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "key"
           ]
         }
       },
@@ -5346,6 +5366,58 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.taxonomies": {
+      "name": "taxonomies",
+      "schema": "",
+      "columns": {
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "system": {
+          "name": "system",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "position": {
+          "name": "position",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.taxonomy_values": {
       "name": "taxonomy_values",
       "schema": "",
@@ -5412,7 +5484,21 @@
           "with": {}
         }
       },
-      "foreignKeys": {},
+      "foreignKeys": {
+        "taxonomy_values_taxonomy_taxonomies_key_fk": {
+          "name": "taxonomy_values_taxonomy_taxonomies_key_fk",
+          "tableFrom": "taxonomy_values",
+          "tableTo": "taxonomies",
+          "columnsFrom": [
+            "taxonomy"
+          ],
+          "columnsTo": [
+            "key"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "cascade"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
@@ -5505,20 +5591,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": false
-        },
-        "parallel": {
-          "name": "parallel",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "cadence": {
-          "name": "cadence",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'apos_conclusao'"
         }
       },
       "indexes": {},

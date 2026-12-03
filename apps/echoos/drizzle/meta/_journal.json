@@ -12,29 +12,22 @@
     {
       "idx": 1,
       "version": "7",
-      "when": 1796316696009,
-      "tag": "0001_entrega_tema",
+      "when": 1796312148941,
+      "tag": "0001_listas_editaveis",
       "breakpoints": true
     },
     {
       "idx": 2,
       "version": "7",
-      "when": 1796316993661,
-      "tag": "0002_rotina_paralelo_e_cadencia",
+      "when": 1796315669699,
+      "tag": "0002_conhecimento",
       "breakpoints": true
     },
     {
       "idx": 3,
       "version": "7",
-      "when": 1796331266335,
-      "tag": "0003_entrega_chave",
-      "breakpoints": true
-    },
-    {
-      "idx": 4,
-      "version": "7",
-      "when": 1796331420167,
-      "tag": "0004_arquivos_da_skill",
+      "when": 1796333086461,
+      "tag": "0003_entregas_rotinas_e_skills",
       "breakpoints": true
     }
   ]
