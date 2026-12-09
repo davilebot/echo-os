@@ -186,13 +186,13 @@ export function Card({
   return (
     <section className={cx('overflow-hidden rounded-card bg-surface shadow-surface', className)}>
       {title ? (
-        <header className="flex items-center justify-between gap-4 border-b border-line-soft px-6 py-5 md:px-7">
+        <header className="flex items-center justify-between gap-4 border-b border-line-soft px-6 py-5">
           <h2 className="text-[15px] font-semibold tracking-[-0.01em]">{title}</h2>
           {actions ? <div className="flex items-center gap-2">{actions}</div> : null}
         </header>
       ) : null}
-      <div className={cx(padded && 'p-6 md:p-7')}>{children}</div>
-      {footer ? <footer className="border-t border-line-soft bg-sunken/60 px-6 py-4 md:px-7 text-[12.5px] text-fg-3">{footer}</footer> : null}
+      <div className={cx(padded && 'p-6')}>{children}</div>
+      {footer ? <footer className="border-t border-line-soft bg-sunken/60 px-6 py-4 text-[12.5px] text-fg-3">{footer}</footer> : null}
     </section>
   );
 }
@@ -257,8 +257,7 @@ export function Textarea({ className, ...props }: TextareaHTMLAttributes<HTMLTex
 
 export function Select({ className, children, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
   return (
-    <select {...props} className={cx(CONTROL, 'h-10 cursor-pointer appearance-none pr-8', className)}
-      style={{ backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b7480' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 9l4-4 4 4M8 15l4 4 4-4'/%3E%3C/svg%3E")`, backgroundRepeat: 'no-repeat', backgroundPosition: 'right 10px center', backgroundSize: '12px' }}>
+    <select {...props} className={cx(CONTROL, 'h-10 cursor-pointer', className)}>
       {children}
     </select>
   );
