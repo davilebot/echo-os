@@ -184,6 +184,8 @@ export const accounts = pgTable('accounts', {
   ownerId: integer('owner_id').notNull().references(() => people.id),
   originId: integer('origin_id').references(() => taxonomyValues.id),
   soldById: integer('sold_by_id').references(() => people.id),
+  /** Cliente correspondente no Asaas, ligado pelo CNPJ na sincronização. */
+  asaasCustomerId: text('asaas_customer_id').unique(),
   /* Passagem do Comercial, links e estratégia moram na página "Estratégia da conta". Início e kickoff vêm do contrato e da rotina. */
   archivedAt: timestamp('archived_at', { withTimezone: true }),
   createdAt: created(),
@@ -705,9 +707,9 @@ export const ledgerEntries = pgTable(
     contractItemId: integer('contract_item_id').references(() => contractItems.id),
     supplierId: integer('supplier_id').references(() => organizations.id),
     recurrenceId: integer('recurrence_id').references(() => finRecurrences.id),
-    origin: text('origin').$type<'manual' | 'contrato' | 'recorrencia' | 'importacao'>().notNull().default('manual'),
+    origin: text('origin').$type<'manual' | 'contrato' | 'recorrencia' | 'importacao' | 'asaas'>().notNull().default('manual'),
     note: text('note'),
-    /** Identificador no Asaas ou em outro sistema, para a integração futura. */
+    /** Id da cobrança no Asaas (a taxa leva o sufixo ":taxa"). */
     externalId: text('external_id'),
     canceledAt: timestamp('canceled_at', { withTimezone: true }),
     cancelReason: text('cancel_reason'),
@@ -720,6 +722,7 @@ export const ledgerEntries = pgTable(
     index('ledger_accrual').on(t.accrualMonth),
     uniqueIndex('ledger_item_month').on(t.contractItemId, t.accrualMonth).where(sql`${t.origin} = 'contrato'`),
     uniqueIndex('ledger_recurrence_month').on(t.recurrenceId, t.accrualMonth).where(sql`${t.origin} = 'recorrencia'`),
+    uniqueIndex('ledger_asaas').on(t.externalId).where(sql`${t.origin} = 'asaas'`),
   ],
 );
 

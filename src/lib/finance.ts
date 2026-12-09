@@ -119,19 +119,30 @@ export async function syncContractCharges(actorId: number): Promise<void> {
       and e.accrual_month <= coalesce(i.end_on, c.end_on, 'infinity'::date)`);
 }
 
+/** Categoria das receitas geradas sozinhas: a primeira folha ativa de receita. */
+export async function revenueCategory() {
+  const [row] = await db
+    .select({ id: finCategories.id })
+    .from(finCategories)
+    .where(and(eq(finCategories.kind, 'receita'), eq(finCategories.active, true), sql`not exists (select 1 from fin_categories k where k.parent_id = ${finCategories.id})`))
+    .orderBy(asc(finCategories.position), asc(finCategories.id))
+    .limit(1);
+  return row;
+}
+
+export async function asaasAccount() {
+  const [row] = await db.select({ id: finAccounts.id }).from(finAccounts).where(and(eq(finAccounts.kind, 'asaas'), eq(finAccounts.active, true))).limit(1);
+  return row;
+}
+
 export async function ensureGenerated(keys: string[], createdById: number): Promise<void> {
   const current = monthKey(todayISO());
   await syncContractCharges(createdById);
   const months = keys.filter((k) => k >= current);
   if (!months.length) return;
 
-  const [revenueCat] = await db
-    .select({ id: finCategories.id })
-    .from(finCategories)
-    .where(and(eq(finCategories.kind, 'receita'), eq(finCategories.active, true), sql`not exists (select 1 from fin_categories k where k.parent_id = ${finCategories.id})`))
-    .orderBy(asc(finCategories.position), asc(finCategories.id))
-    .limit(1);
-  const [asaas] = await db.select({ id: finAccounts.id }).from(finAccounts).where(and(eq(finAccounts.kind, 'asaas'), eq(finAccounts.active, true))).limit(1);
+  const revenueCat = await revenueCategory();
+  const asaas = await asaasAccount();
 
   const items = await db
     .select({

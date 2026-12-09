@@ -1,3 +1,4 @@
+import { AsaasSync } from '@/components/finance/AsaasSync';
 import { EntryLine, Stat } from '@/components/finance/EntryRows';
 import { MonthPicker } from '@/components/finance/MonthPicker';
 import { NewEntryButton } from '@/components/finance/FinanceProvider';
@@ -36,7 +37,10 @@ export default async function ReceberPage({ searchParams }: { searchParams: Prom
     <div className="mx-auto grid w-full max-w-[1180px] gap-6 px-4 pt-6 pb-32 md:px-10">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <MonthPicker month={month} path="/financeiro/receber" />
-        <NewEntryButton kind="receita" label="Receita avulsa" capsule={false} />
+        <div className="flex items-start gap-2">
+          {process.env.ASAAS_API_KEY ? <AsaasSync /> : null}
+          <NewEntryButton kind="receita" label="Receita avulsa" capsule={false} />
+        </div>
       </div>
       <section className="grid gap-4 sm:grid-cols-3">
         <Stat label="Cobrado no mês" value={money(billed)} hint={`${live.length} cobranças`} />

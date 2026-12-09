@@ -66,6 +66,16 @@ ADMIN_PASSWORD=uma senha provisória com 10 caracteres ou mais
 
 Ligue **Auto Deploy** no serviço do app. A cada merge na `main`, o Easypanel monta de novo e sobe. As mudanças de banco entram sozinhas, sem apagar dados.
 
+## Asaas (opcional)
+
+Para puxar cobranças e pagamentos reais, crie uma chave de API no Asaas (Integrações, Chaves de API) e adicione em **Environment**:
+
+```
+ASAAS_API_KEY=a chave do Asaas
+```
+
+Depois do deploy aparece o botão **Sincronizar com o Asaas** em Financeiro, Receber. O EchoOS só lê do Asaas. Cliente do Asaas é ligado ao do EchoOS pelo CNPJ; quem não bater aparece listado embaixo do botão. Para testar no sandbox, use também `ASAAS_API_URL=https://api-sandbox.asaas.com/v3`.
+
 ## Bom saber
 
 * O banco começa limpo, só com a configuração da Echo: papéis, times, listas, os serviços com as rotinas e as categorias do financeiro. A base de demonstração (Aurora, Horizonte) é só para testes no computador.

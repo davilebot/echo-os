@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { db } from '@/db';
 import { auditLog, costCenters, finAccounts, finCategories, finRecurrences, finTransfers, ledgerEntries, organizations, settlements } from '@/db/schema';
 import { todayISO } from '@/lib/format';
+import { syncAsaas, type AsaasSyncResult } from '@/lib/asaas';
 import { canUseFinance, listEntries } from '@/lib/finance';
 import { getMe, type Me } from '@/lib/session';
 
@@ -419,5 +420,20 @@ export async function reverseTransfer(id: number): Promise<Result> {
     return done(id);
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : 'Não foi possível estornar.' };
+  }
+}
+
+/* =============================================================================
+   Asaas
+   ========================================================================== */
+
+export async function syncAsaasNow(): Promise<({ ok: true } & AsaasSyncResult) | { ok: false; error: string }> {
+  try {
+    const me = await finMe();
+    const result = await syncAsaas(me.id);
+    revalidatePath('/financeiro', 'layout');
+    return { ok: true, ...result };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : 'Não foi possível sincronizar com o Asaas.' };
   }
 }

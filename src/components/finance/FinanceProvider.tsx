@@ -290,7 +290,7 @@ function EntrySheet({ entry, initialKind, onClose }: { entry?: EntryRow; initial
 }
 
 function originText(origin: string) {
-  return { manual: 'lançado à mão', contrato: 'gerado pelo contrato', recorrencia: 'gerado pela recorrência', importacao: 'importado' }[origin] ?? origin;
+  return { manual: 'lançado à mão', contrato: 'gerado pelo contrato', recorrencia: 'gerado pela recorrência', importacao: 'importado', asaas: 'vindo do Asaas' }[origin] ?? origin;
 }
 
 function EntryStatusStrip({ entry }: { entry: EntryRow }) {

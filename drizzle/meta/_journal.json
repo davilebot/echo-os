@@ -29,6 +29,13 @@
       "when": 1796333086461,
       "tag": "0003_entregas_rotinas_e_skills",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796838891175,
+      "tag": "0004_asaas",
+      "breakpoints": true
     }
   ]
 }
