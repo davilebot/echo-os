@@ -21,7 +21,7 @@ export function FilterBar({ filters, className }: { filters: FilterDef[]; classN
   return (
     <div className={cx('flex flex-wrap items-center gap-2', className)}>
       {filters.map((f) => (
-        <Select key={f.name} aria-label={f.label} value={params.get(f.name) ?? ''} onChange={(e) => set(f.name, e.target.value)} className={cx('h-8 !w-auto min-w-[132px] text-[12.5px]', params.get(f.name) && 'ring-fg-4')}>
+        <Select key={f.name} aria-label={f.label} value={params.get(f.name) ?? ''} onChange={(e) => set(f.name, e.target.value)} className={cx('h-8 !w-auto min-w-[132px] !text-[12.5px]', params.get(f.name) && 'ring-fg-4')}>
           <option value="">{f.label}</option>
           {f.options.map((o) => (
             <option key={o.value} value={o.value}>

@@ -1,9 +1,9 @@
 import 'server-only';
 
-import { and, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm';
 
 import { db } from '@/db';
-import { accounts, environments, grants, pages, projects, tasks } from '@/db/schema';
+import { accounts, environments, grants, memberships, pages, people, projects, tasks } from '@/db/schema';
 import type { Me } from './session';
 
 /**
@@ -53,3 +53,19 @@ export async function canSeePage(me: Me, pageId: number): Promise<boolean> {
 
 export const canSeeMoney = (me: Me) => me.role === 'diretoria' || me.role === 'gestor';
 export const canConfigure = (me: Me) => me.role === 'diretoria';
+
+/**
+ * Por quem a pessoa pode filtrar as listas: a diretoria filtra por qualquer um;
+ * os demais por si e por quem se reporta a eles hoje no organograma.
+ */
+export async function filterablePeople(me: Me): Promise<Array<{ id: number; name: string }>> {
+  const humans = and(eq(people.active, true), eq(people.kind, 'humano'));
+  if (me.role === 'diretoria') return db.select({ id: people.id, name: people.name }).from(people).where(humans).orderBy(asc(people.name));
+  const reports = await db
+    .selectDistinct({ id: people.id, name: people.name })
+    .from(memberships)
+    .innerJoin(people, eq(people.id, memberships.personId))
+    .where(and(eq(memberships.supervisorId, me.id), isNull(memberships.endOn), humans))
+    .orderBy(asc(people.name));
+  return [{ id: me.id, name: me.name }, ...reports.filter((p) => p.id !== me.id)];
+}
