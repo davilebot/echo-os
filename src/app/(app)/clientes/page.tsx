@@ -62,18 +62,18 @@ export default async function ClientesPage() {
                   <tr key={a.id} className="group border-b border-line-soft last:border-0 hover:bg-hover">
                     <td className="px-5 py-3">
                       <Link href={`/clientes/${a.id}`} className="grid">
-                        <b className="font-semibold group-hover:underline">{a.name}</b>
+                        <b className="font-semibold whitespace-nowrap group-hover:underline">{a.name}</b>
                         <span className="text-[12px] text-fg-3">{a.segment ?? ''}{a.city ? ` · ${a.city}` : ''}</span>
                       </Link>
                     </td>
                     <td className="px-3 py-3"><Badge tone={STATUS_TONE[a.status]} dot>{STATUS_LABEL[a.status]}</Badge></td>
                     <td className="px-3 py-3" title={a.causes.map((c) => c.label).join('\n')}><Badge tone={HEALTH_TONE[a.health]}>{HEALTH_LABEL[a.health]}</Badge></td>
                     <td className="px-3 py-3">{a.services.map((s) => s.name).join(', ')}</td>
-                    <td className="px-3 py-3">{a.owner}</td>
+                    <td className="px-3 py-3 whitespace-nowrap">{a.owner}</td>
                     {money$ ? <td className="px-3 py-3 text-right tabular-nums">{money(a.mrrCents)}</td> : null}
                     <td className="px-3 py-3 text-right tabular-nums">{a.openTasks}{a.lateTasks ? <span className="text-bad"> · {a.lateTasks} atrasadas</span> : null}</td>
-                    <td className="px-3 py-3 tabular-nums">{shortDate(a.nextContractEnd)}</td>
-                    <td className="px-5 py-3 text-fg-2">{a.lastContactDays === null ? 'Nunca' : a.lastContactDays === 0 ? 'Hoje' : `Há ${a.lastContactDays} ${a.lastContactDays === 1 ? 'dia' : 'dias'}`}</td>
+                    <td className="px-3 py-3 whitespace-nowrap tabular-nums">{shortDate(a.nextContractEnd)}</td>
+                    <td className="px-5 py-3 whitespace-nowrap text-fg-2">{a.lastContactDays === null ? 'Nunca' : a.lastContactDays === 0 ? 'Hoje' : `Há ${a.lastContactDays} ${a.lastContactDays === 1 ? 'dia' : 'dias'}`}</td>
                   </tr>
                 ))}
               </tbody>

@@ -145,8 +145,6 @@ function Prop({ label, children }: { label: string; children: React.ReactNode })
   );
 }
 
-const CHEVRON = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2398a0aa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 9l4-4 4 4M8 15l4 4 4-4'/%3E%3C/svg%3E")`;
-
 /** Um select que parece texto até o mouse passar: propriedade à la Notion. */
 function Inline({ value, onChange, children, ...props }: { value: string; onChange: (value: string) => void; children: React.ReactNode; 'aria-label': string }) {
   return (
@@ -154,8 +152,7 @@ function Inline({ value, onChange, children, ...props }: { value: string; onChan
       {...props}
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      className="h-8 max-w-full cursor-pointer appearance-none rounded-[8px] bg-transparent pr-7 pl-2 text-[13px] text-fg outline-none hover:bg-fill-soft focus-visible:ring-2 focus-visible:ring-accent-mark/40"
-      style={{ backgroundImage: CHEVRON, backgroundRepeat: 'no-repeat', backgroundPosition: 'right 8px center', backgroundSize: '11px' }}
+      className="h-8 max-w-full cursor-pointer rounded-[8px] bg-transparent pl-2 text-[13px] text-fg outline-none hover:bg-fill-soft focus-visible:ring-2 focus-visible:ring-accent-mark/40"
     >
       {children}
     </select>

@@ -8,23 +8,26 @@ import { STATUS_TEXT, STATUS_TONE } from './tones';
 export function EntryLine({ entry, showDate = true, amount = 'total' }: { entry: EntryRow; showDate?: boolean; amount?: 'total' | 'open' }) {
   const who = entry.kind === 'receita' ? entry.client : (entry.supplier ?? entry.client);
   const value = amount === 'open' && entry.status !== 'pago' ? entry.openCents : entry.amountCents;
+  // A linha mede a própria largura: nos cartões de meia tela o selo sai e o título respira.
   return (
-    <EntryOpener entry={entry} className="flex min-h-[56px] items-center gap-4 rounded-inner px-3 py-2 hover:bg-hover">
-      {showDate ? <span className="w-10 shrink-0 sm:w-12 text-[12.5px] text-fg-3 tabular-nums">{shortDate(entry.dueOn)}</span> : null}
-      <span className="grid min-w-0 flex-1">
-        <span className={cx('truncate text-[13.5px] font-medium', entry.status === 'cancelado' && 'text-fg-4 line-through')}>{entry.title}</span>
-        <span className="truncate text-[12px] text-fg-3">
-          {[entry.category, who, entry.finAccount].filter(Boolean).join(' · ')}
+    <div className="@container">
+      <EntryOpener entry={entry} className="flex min-h-[56px] items-center gap-4 rounded-inner px-3 py-2 hover:bg-hover">
+        {showDate ? <span className="w-10 shrink-0 sm:w-12 text-[12.5px] text-fg-3 tabular-nums">{shortDate(entry.dueOn)}</span> : null}
+        <span className="grid min-w-0 flex-1">
+          <span className={cx('truncate text-[13.5px] font-medium', entry.status === 'cancelado' && 'text-fg-4 line-through')}>{entry.title}</span>
+          <span className="truncate text-[12px] text-fg-3">
+            {[entry.category, who, entry.finAccount].filter(Boolean).join(' · ')}
+          </span>
         </span>
-      </span>
-      <span className="hidden shrink-0 sm:block">
-        <Badge tone={STATUS_TONE[entry.status]}>{STATUS_TEXT(entry)}</Badge>
-      </span>
-      <span className={cx('shrink-0 sm:w-28 text-right text-[13.5px] font-semibold tabular-nums', entry.status === 'cancelado' && 'text-fg-4 line-through')}>
-        {entry.kind === 'despesa' ? '− ' : ''}
-        {money(value)}
-      </span>
-    </EntryOpener>
+        <span className="hidden shrink-0 @xl:block">
+          <Badge tone={STATUS_TONE[entry.status]}>{STATUS_TEXT(entry)}</Badge>
+        </span>
+        <span className={cx('shrink-0 sm:w-28 text-right text-[13.5px] font-semibold tabular-nums', entry.status === 'cancelado' && 'text-fg-4 line-through')}>
+          {entry.kind === 'despesa' ? '− ' : ''}
+          {money(value)}
+        </span>
+      </EntryOpener>
+    </div>
   );
 }
 
