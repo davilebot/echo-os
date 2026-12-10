@@ -55,7 +55,8 @@ export function billingPeriod(startOn: string, key: string, billingDay: number |
   const start = dayIn(key, day);
   const end = addDays(dayIn(addMonths(key, 1), day), -1);
   const due = billingDay ? (billingDay >= Number(start.slice(8, 10)) ? dayIn(key, billingDay) : dayIn(addMonths(key, 1), billingDay)) : start;
-  return { start, end, dueOn: due };
+  // Vigência curta (começou dia 31, fevereiro vai até 27): o vencimento não passa do fim dela.
+  return { start, end, dueOn: due > end ? end : due };
 }
 
 /** Dia do mês ajustado ao último dia quando o mês é mais curto (31 em fevereiro vira 28). */
@@ -121,7 +122,7 @@ export async function syncContractCharges(actorId: number): Promise<void> {
         (c.status in ('pausado', 'encerrado') and e.due_on >= coalesce(
           (select max(x.effective_on) from contract_changes x where x.contract_id = c.id and x.kind in ('pausa', 'encerramento')),
           c.closed_on, ${today}::date))
-        or (c.status = 'ativo' and e.accrual_month > coalesce(i.end_on, c.end_on, 'infinity'::date))
+        or (c.status = 'ativo' and coalesce(e.period_start, e.accrual_month) > coalesce(i.end_on, c.end_on, 'infinity'::date))
       )`);
   await db.execute(sql`
     update ledger_entries e set canceled_at = null, canceled_by_id = null, cancel_reason = null
@@ -221,6 +222,14 @@ export async function ensureGenerated(keys: string[], createdById: number): Prom
     }
   }
   if (rows.length) await db.insert(ledgerEntries).values(rows).onConflictDoNothing();
+  // Cobranças geradas antes da regra de vigência: ainda abertas, ganham a vigência e o vencimento novos.
+  for (const r of rows.filter((x) => x.origin === 'contrato' && x.periodStart)) {
+    await db.execute(sql`
+      update ledger_entries e set due_on = ${r.dueOn}::date, period_start = ${r.periodStart}::date, period_end = ${r.periodEnd ?? null}::date
+      where e.origin = 'contrato' and e.contract_item_id = ${r.contractItemId!} and e.accrual_month = ${r.accrualMonth}::date
+        and e.period_start is null and e.canceled_at is null and e.external_id is null
+        and not exists (select 1 from settlements s where s.entry_id = e.id and s.reversed_at is null)`);
+  }
 }
 
 /**

@@ -73,9 +73,13 @@ describe('cadência do próximo ciclo', () => {
     expect((await tasksOf(accountId)).filter((t) => t.title === 'Entregar a lista do ciclo · ciclo 2').length).toBe(1);
   });
 
-  it('mês seguinte no mesmo dia respeita mês curto', () => {
+  it('mês seguinte no mesmo dia respeita mês curto', async () => {
     expect(nextMonthSameDay('2026-01-31')).toBe('2026-02-28');
     expect(nextMonthSameDay('2026-12-10')).toBe('2027-01-10');
+    // Conta sempre do primeiro ciclo: 8 meses depois de 15/05 é 15/01, sem escorregar.
+    const { monthsLater } = await import('@/lib/routine-engine');
+    expect(monthsLater('2027-05-15', 8)).toBe('2028-01-15');
+    expect(monthsLater('2027-01-31', 1)).toBe('2027-02-28');
   });
 });
 

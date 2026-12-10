@@ -122,12 +122,15 @@ export async function startRoutine(db: DB, projectId: number, templateId: number
   return generateFrom(db, project, steps, 0, startOn, null, 1, actorId);
 }
 
-/** Mesmo dia do mês seguinte; em mês mais curto, o último dia dele. */
-export function nextMonthSameDay(iso: string) {
+/** Mesmo dia N meses depois; em mês mais curto, o último dia dele. */
+export function monthsLater(iso: string, n: number) {
   const [y, m, d] = iso.split('-').map(Number);
-  const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
-  return new Date(Date.UTC(y, m, Math.min(d, last))).toISOString().slice(0, 10);
+  const last = new Date(Date.UTC(y, m - 1 + n + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(y, m - 1 + n, Math.min(d, last))).toISOString().slice(0, 10);
 }
+
+/** Mesmo dia do mês seguinte; em mês mais curto, o último dia dele. */
+export const nextMonthSameDay = (iso: string) => monthsLater(iso, 1);
 
 async function occurrenceExists(db: DB, projectId: number, stepId: number, occurrence: number) {
   const [row] = await db.select({ id: s.tasks.id }).from(s.tasks).where(and(eq(s.tasks.projectId, projectId), eq(s.tasks.templateStepId, stepId), eq(s.tasks.occurrence, occurrence))).limit(1);
@@ -140,8 +143,10 @@ async function occurrenceExists(db: DB, projectId: number, stepId: number, occur
  */
 async function cycleBase(db: DB, projectId: number, repeat: Step, first: Step, occurrence: number, today: string) {
   if (repeat.cadence === 'mesmo_dia') {
-    const [prev] = await db.select({ dueOn: s.tasks.dueOn }).from(s.tasks).where(and(eq(s.tasks.projectId, projectId), eq(s.tasks.templateStepId, first.id), eq(s.tasks.occurrence, occurrence))).limit(1);
-    if (prev?.dueOn) return addDays(nextMonthSameDay(prev.dueOn), -first.delayDays);
+    // Conta sempre do primeiro ciclo (N meses depois dele), não do anterior: o anterior pode ter
+    // ido para o próximo dia útil, e somar a partir dele faria o dia escorregar mês a mês.
+    const [anchor] = await db.select({ dueOn: s.tasks.dueOn }).from(s.tasks).where(and(eq(s.tasks.projectId, projectId), eq(s.tasks.templateStepId, first.id), eq(s.tasks.occurrence, 1))).limit(1);
+    if (anchor?.dueOn) return addDays(monthsLater(anchor.dueOn, occurrence), -first.delayDays);
   }
   return addDays(today, repeat.delayDays);
 }

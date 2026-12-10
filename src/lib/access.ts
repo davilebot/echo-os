@@ -55,6 +55,26 @@ export async function visibleAccountIds(me: Me): Promise<number[] | 'all'> {
   return [...new Set([...own, ...granted, ...working].map((row) => row.id!))];
 }
 
+/**
+ * Editar a conta (empresa, contatos, listas) segue a permissão conta/editar, não o
+ * alcance de ver: com escopo "proprio", só o dono da conta ou quem cuida de um serviço dela.
+ */
+export async function canEditAccount(me: Me, accountId: number): Promise<boolean> {
+  if (me.role === 'diretoria') return true;
+  const [row] = await db
+    .select({ scope: permissions.scope })
+    .from(permissions)
+    .innerJoin(roles, eq(roles.id, permissions.roleId))
+    .where(and(eq(roles.key, me.role), eq(permissions.resource, 'conta'), eq(permissions.action, 'editar')))
+    .limit(1);
+  if (!row) return false;
+  if (row.scope !== 'proprio') return canSeeAccount(me, accountId);
+  const [own] = await db.select({ id: accounts.id }).from(accounts).where(and(eq(accounts.id, accountId), eq(accounts.ownerId, me.id)));
+  if (own) return true;
+  const [serves] = await db.select({ id: projects.id }).from(projects).where(and(eq(projects.accountId, accountId), eq(projects.ownerId, me.id))).limit(1);
+  return Boolean(serves);
+}
+
 export async function canSeeAccount(me: Me, accountId: number): Promise<boolean> {
   const ids = await visibleAccountIds(me);
   return ids === 'all' || ids.includes(accountId);

@@ -12,6 +12,7 @@ import {
   notifications,
   pages,
   people,
+  projectTemplates,
   projects,
   statuses,
   taskBlocks,
@@ -182,7 +183,7 @@ async function shiftSuccessors(me: Me, taskId: number, delta: number) {
       seen.add(t.id);
       queue.push(t.id);
       if (!t.dueOn) continue;
-      const dueOn = addDays(t.dueOn, delta);
+      const dueOn = workday(addDays(t.dueOn, delta));
       await db.update(tasks).set({ dueOn, ...(t.startOn ? { startOn: addDays(t.startOn, delta) } : {}), revision: sql`${tasks.revision} + 1` }).where(eq(tasks.id, t.id));
       await audit(me, 'tarefa', t.id, 'dueOn', t.dueOn, dueOn);
     }
@@ -191,17 +192,26 @@ async function shiftSuccessors(me: Me, taskId: number, delta: number) {
   // conferiria depois deste passo anda junto, senão ele cobra um kickoff que nem aconteceu.
   const [moved] = await db.select({ projectId: tasks.projectId, stepId: tasks.templateStepId, dueOn: tasks.dueOn }).from(tasks).where(eq(tasks.id, taskId));
   const oldDue = moved?.dueOn ? addDays(moved.dueOn, -delta) : null;
+  // Só nesse sentido: adiar o gestor não mexe no responsável. Passo que espera outra rotina já conta da hora certa.
   if (moved?.stepId && oldDue) {
     const others = await db
       .select({ id: tasks.id, dueOn: tasks.dueOn, startOn: tasks.startOn })
       .from(tasks)
       .innerJoin(statuses, eq(statuses.id, tasks.statusId))
       .innerJoin(templateSteps, eq(templateSteps.id, tasks.templateStepId))
-      .where(and(eq(tasks.projectId, moved.projectId), sql`${statuses.category} not in ('concluido', 'cancelado')`, sql`${tasks.dueOn} >= ${oldDue}`, sql`${templateSteps.templateId} <> (select template_id from template_steps where id = ${moved.stepId})`));
+      .innerJoin(projectTemplates, eq(projectTemplates.id, templateSteps.templateId))
+      .where(and(
+        eq(tasks.projectId, moved.projectId),
+        sql`${statuses.category} not in ('concluido', 'cancelado')`,
+        sql`${tasks.dueOn} >= ${oldDue}`,
+        eq(projectTemplates.audience, 'gestor'),
+        isNull(templateSteps.waitForStepId),
+        sql`(select r.audience from template_steps x join project_templates r on r.id = x.template_id where x.id = ${moved.stepId}) = 'responsavel'`,
+      ));
     for (const t of others) {
       if (seen.has(t.id) || !t.dueOn) continue;
       seen.add(t.id);
-      const dueOn = addDays(t.dueOn, delta);
+      const dueOn = workday(addDays(t.dueOn, delta));
       await db.update(tasks).set({ dueOn, ...(t.startOn ? { startOn: addDays(t.startOn, delta) } : {}), revision: sql`${tasks.revision} + 1` }).where(eq(tasks.id, t.id));
       await audit(me, 'tarefa', t.id, 'dueOn', t.dueOn, dueOn);
     }

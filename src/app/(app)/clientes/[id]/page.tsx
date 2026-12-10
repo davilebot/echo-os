@@ -8,7 +8,7 @@ import { BlockEditor } from '@/components/editor/BlockEditor';
 import { Icon, type IconName } from '@/components/icons';
 import { Badge, Card, EmptyState, PageHeader } from '@/components/ui';
 import { DueBadge, TaskViews } from '@/components/views/TaskViews';
-import { canSeeAccount, canSeeMoney } from '@/lib/access';
+import { canEditAccount, canSeeAccount, canSeeMoney } from '@/lib/access';
 import { accountDetail, type AccountDetail } from '@/lib/account-detail';
 import { HEALTH_LABEL, STATUS_LABEL, getAccount, type AccountSummary } from '@/lib/accounts';
 import { HEALTH_TONE, STATUS_TONE } from '@/lib/tones';
@@ -76,7 +76,7 @@ export default async function ClientePage({ params, searchParams }: { params: Pr
   const money$ = canSeeMoney(me);
   const today = todayISO();
   const activeContract = detail.contracts.find((c) => c.status === 'ativo');
-  const canEdit = me.role === 'diretoria' || detail.account.ownerId === me.id;
+  const canEdit = await canEditAccount(me, id);
   const [companyOptions, companyCustom] = await Promise.all([listOptions(['segmento', 'porte', 'origem_conta'], [detail.org.segmentId ?? 0, detail.org.sizeId ?? 0, detail.account.originId ?? 0]), customLists('empresa', [detail.org.id])]);
   const company = {
     options: companyOptions as Record<'segmento' | 'porte' | 'origem_conta', ListOption[]>,

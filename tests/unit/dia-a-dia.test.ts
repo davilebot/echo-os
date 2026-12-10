@@ -5,7 +5,7 @@ import { saveContact, updateCompany } from '@/app/(app)/company-actions';
 import { completeTask, createTask, taskTargets, updateTask } from '@/app/(app)/task-actions';
 import { db } from '@/db';
 import * as s from '@/db/schema';
-import { addDays } from '@/lib/format';
+import { addDays, workday } from '@/lib/format';
 import { DAVI, LUIZ, actAs } from '../support/actor';
 import { newClient, tasksOf } from '../support/factory';
 
@@ -25,13 +25,26 @@ describe('uso do dia a dia', () => {
     const result = await updateTask(kickoff.id, 'dueOn', addDays(await dueOf(kickoff.id), 7));
     // Os 2 passos seguintes e a conferência do gestor. A revisão da primeira entrega ainda nem existe: espera a entrega.
     expect(result).toMatchObject({ ok: true, moved: 3 });
-    expect(await dueOf(check.id)).toBe(addDays(checkBefore!, 7));
-    expect(await dueOf(icp.id)).toBe(addDays(icpBefore, 7));
-    expect(await dueOf(approved.id)).toBe(addDays(approvedBefore, 7));
+    // Andam o mesmo tanto e, se cair em fim de semana ou feriado, vão para o próximo dia útil.
+    expect(await dueOf(check.id)).toBe(workday(addDays(checkBefore!, 7)));
+    expect(await dueOf(icp.id)).toBe(workday(addDays(icpBefore, 7)));
+    const approvedMoved = await dueOf(approved.id);
+    expect(approvedMoved).toBe(workday(addDays(approvedBefore, 7)));
 
     // Mexer no meio da rotina não mexe no que veio antes.
     await updateTask(icp.id, 'dueOn', addDays(await dueOf(icp.id), -2));
-    expect(await dueOf(approved.id)).toBe(addDays(approvedBefore, 5));
+    expect(await dueOf(approved.id)).toBe(workday(addDays(approvedMoved, -2)));
+  });
+
+  it('adiar o passo do gestor não mexe na rotina do responsável', async () => {
+    await actAs(DAVI);
+    const { accountId } = await newClient({ ownerEmail: LUIZ, services: [{ shortName: 'Leads', cents: 1_000_00 }] });
+    const tasks = await tasksOf(accountId);
+    const check = tasks.find((t) => t.title === 'Conferir se o kickoff aconteceu')!;
+    const icp = tasks.find((t) => t.title === 'Montar o ICP e mandar para aprovação')!;
+    const icpBefore = await dueOf(icp.id);
+    await updateTask(check.id, 'dueOn', addDays((await dueOf(check.id))!, 7));
+    expect(await dueOf(icp.id)).toBe(icpBefore);
   });
 
   it('tarefa avulsa fica com quem criou e conclui sem passar por iniciar', async () => {

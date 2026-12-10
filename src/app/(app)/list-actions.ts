@@ -289,6 +289,8 @@ export async function mergeListValues(fromId: number, intoId: number): Promise<R
   await db.transaction(async (tx) => {
     // Critério do ICP que já tinha os dois viraria repetido.
     await tx.execute(sql`delete from icp_criteria c where c.value_id = ${fromId} and exists (select 1 from icp_criteria d where d.version_id = c.version_id and d.operator = c.operator and d.value_id = ${intoId})`);
+    // Destino que está dentro da origem herda o pai dela; senão a troca abaixo o faria pai de si mesmo.
+    if (into.parentId === fromId) await tx.update(taxonomyValues).set({ parentId: from.parentId }).where(eq(taxonomyValues.id, intoId));
     for (const [table, column] of REFERENCES) await tx.execute(sql`update ${sql.identifier(table)} set ${sql.identifier(column)} = ${intoId} where ${sql.identifier(column)} = ${fromId}`);
     // Campos de outras listas que apontam para esta (ex.: Área de cada cargo).
     const pointing = await tx.select({ key: taxonomies.key, fields: taxonomies.fields }).from(taxonomies);
