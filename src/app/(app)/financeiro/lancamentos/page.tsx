@@ -1,7 +1,7 @@
 import { Suspense } from 'react';
 
 import { EntryLine } from '@/components/finance/EntryRows';
-import { FilterBar } from '@/components/finance/FilterBar';
+import { FilterBar } from '@/components/FilterBar';
 import { MonthPicker } from '@/components/finance/MonthPicker';
 import { EmptyState } from '@/components/ui';
 import { STATUS_LABEL, formOptions, listEntries, monthEnd, monthStart, parseMonth, categoryPath, type EntryStatus, prepareFinance } from '@/lib/finance';

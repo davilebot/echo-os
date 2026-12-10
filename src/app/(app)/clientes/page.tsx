@@ -1,5 +1,6 @@
 import Link from 'next/link';
 
+import { FilterBar } from '@/components/FilterBar';
 import { Badge, EmptyState, PageHeader } from '@/components/ui';
 import { canSeeMoney } from '@/lib/access';
 import { HEALTH_LABEL, STATUS_LABEL, listAccounts } from '@/lib/accounts';
@@ -15,9 +16,12 @@ import { HEALTH_TONE, STATUS_TONE } from '@/lib/tones';
 export const metadata = { title: 'Clientes' };
 
 /** Base de clientes: cada coluna é um campo calculado ou da base, nunca texto solto. */
-export default async function ClientesPage() {
+export default async function ClientesPage({ searchParams }: { searchParams: Promise<{ responsavel?: string; saude?: string }> }) {
   const me = await getMe();
-  const accounts = await listAccounts(me);
+  const { responsavel, saude } = await searchParams;
+  const all = await listAccounts(me);
+  const owners = [...new Map(all.map((a) => [a.ownerId, a.owner])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  const accounts = all.filter((a) => (!responsavel || String(a.ownerId) === responsavel) && (!saude || a.health === saude));
   const money$ = canSeeMoney(me);
   const [team, segments, catalog] = me.role === 'diretoria'
     ? await Promise.all([
@@ -39,8 +43,18 @@ export default async function ClientesPage() {
       />
       <div className="mx-auto grid w-full max-w-[1180px] grid-cols-[minmax(0,1fr)] gap-6 px-5 pt-4 pb-36 md:px-12">
         <ClientsNav current="clientes" />
-        {!accounts.length ? (
+        {all.length > 1 ? (
+          <FilterBar
+            filters={[
+              ...(owners.length > 1 ? [{ name: 'responsavel', label: 'Todos os responsáveis', options: owners.map(([id, name]) => ({ value: String(id), label: name })) }] : []),
+              { name: 'saude', label: 'Qualquer saúde', options: Object.entries(HEALTH_LABEL).map(([value, label]) => ({ value, label })) },
+            ]}
+          />
+        ) : null}
+        {!all.length ? (
           <EmptyState icon="empresa" title="Nenhum cliente visível" description="Você vê os clientes que são seus ou que foram compartilhados com você." />
+        ) : !accounts.length ? (
+          <p className="px-1 text-[13px] text-fg-3">Nenhum cliente com esses filtros.</p>
         ) : (
           <div className="overflow-x-auto rounded-card bg-surface shadow-surface">
             <table className="w-full min-w-[860px] text-[13px]">
