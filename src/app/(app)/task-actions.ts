@@ -23,8 +23,6 @@ import {
   type EntityType,
 } from '@/db/schema';
 import { canSeePage, visibleProjectIds } from '@/lib/access';
-import { environments } from '@/db/schema';
-import { redirect } from 'next/navigation';
 import { addDays, todayISO } from '@/lib/format';
 import { advanceRoutine } from '@/lib/routine-engine';
 import { getMe, type Me } from '@/lib/session';
@@ -297,11 +295,3 @@ export async function renamePage(pageId: number, title: string): Promise<Result>
 }
 
 
-/** Nova página no ambiente pessoal de quem pediu. Só por ação: abrir uma tela nunca cria nada. */
-export async function createPage(title?: string) {
-  const me = await getMe();
-  let [env] = await db.select().from(environments).where(and(eq(environments.kind, 'pessoal'), eq(environments.ownerId, me.id)));
-  if (!env) [env] = await db.insert(environments).values({ name: 'Pessoal', kind: 'pessoal', ownerId: me.id }).returning();
-  const [page] = await db.insert(pages).values({ environmentId: env.id, title: title?.trim() || 'Sem título', kind: 'nota', ownerId: me.id, updatedById: me.id }).returning({ id: pages.id });
-  redirect(`/paginas/${page.id}`);
-}

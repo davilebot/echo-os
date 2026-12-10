@@ -3,13 +3,13 @@
 import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 
-import { archivePage, deletePage, duplicatePage, updatePageMeta } from '@/app/(app)/conhecimento/actions';
+import { archivePage, createKnowledgePage, deletePage, duplicatePage, updatePageMeta } from '@/app/(app)/conhecimento/actions';
 import { Icon } from '@/components/icons';
 import { MoreMenu } from '@/components/more-menu';
-import { AreaOptions, DeletePageSheet } from '@/app/(app)/conhecimento/parts';
+import { AreaOptions, DeletePageSheet, MoveSheet } from '@/app/(app)/conhecimento/parts';
 import { useToast } from '@/components/toast';
 import { Button, cx } from '@/components/ui';
-import { PAGE_KINDS, PAGE_STATUS, type Area } from '@/lib/knowledge';
+import { PAGE_KINDS, PAGE_STATUS, type Area, type KnowledgeRow } from '@/lib/knowledge';
 
 /**
  * As propriedades da página, editáveis ali mesmo: área (mover), tipo e situação.
@@ -95,12 +95,12 @@ export function PageProperties({
   );
 }
 
-/** O "···" do topo da página. Fica à parte para morar ao lado da trilha. */
-export function PageMenu({ page }: { page: { id: number; title: string; archived: boolean } }) {
+/** As ações do topo da página, ao lado da trilha: mover e apagar à vista, o resto no "···". */
+export function PageMenu({ page, areas, rows, clientBound }: { page: { id: number; title: string; areaId: number | null; parentId: number | null; archived: boolean }; areas: Area[]; rows: KnowledgeRow[]; clientBound: boolean }) {
   const router = useRouter();
   const toast = useToast();
   const [, start] = useTransition();
-  const [confirm, setConfirm] = useState(false);
+  const [dialog, setDialog] = useState<'mover' | 'apagar' | null>(null);
   const archive = (value: boolean) =>
     start(async () => {
       const result = await archivePage(page.id, value);
@@ -110,25 +110,51 @@ export function PageMenu({ page }: { page: { id: number; title: string; archived
     });
   return (
     <>
+      {clientBound ? null : (
+        <Button size="sm" variant="ghost" onClick={() => setDialog('mover')}>
+          <Icon name="setas" />
+          <span className="hidden sm:inline">Mover</span>
+        </Button>
+      )}
+      <Button size="sm" variant="ghost" onClick={() => setDialog('apagar')} className="hover:text-bad">
+        <Icon name="fechar" />
+        <span className="hidden sm:inline">Apagar</span>
+      </Button>
       <MoreMenu
-        label="Ações da página"
+        label="Mais ações da página"
         items={[
+          ...(clientBound ? [] : [{ label: 'Nova subpágina', onSelect: () => start(() => createKnowledgePage({ parentId: page.id })) }]),
           { label: 'Duplicar', onSelect: () => start(() => duplicatePage(page.id)) },
           page.archived ? { label: 'Restaurar', onSelect: () => archive(false) } : { label: 'Arquivar', onSelect: () => archive(true) },
-          { label: 'Apagar de vez', danger: true, onSelect: () => setConfirm(true) },
         ]}
       />
+      {dialog === 'mover' ? (
+        <MoveSheet
+          page={page}
+          areas={areas}
+          rows={rows}
+          onClose={() => setDialog(null)}
+          onMove={(to) => {
+            setDialog(null);
+            start(async () => {
+              const result = await updatePageMeta(page.id, to);
+              toast(result.ok ? 'Página movida.' : result.error);
+              router.refresh();
+            });
+          }}
+        />
+      ) : null}
       <DeletePageSheet
-        open={confirm}
+        open={dialog === 'apagar'}
         title={page.title}
-        onClose={() => setConfirm(false)}
+        onClose={() => setDialog(null)}
         onConfirm={() => {
-          setConfirm(false);
+          setDialog(null);
           start(async () => {
             const result = await deletePage(page.id);
             if (!result.ok) return toast(result.error);
             toast('Página apagada.');
-            router.push('/conhecimento');
+            router.push(page.areaId ? `/conhecimento?area=${page.areaId}` : '/conhecimento');
           });
         }}
       />
@@ -147,14 +173,14 @@ function Prop({ label, children }: { label: string; children: React.ReactNode })
 
 const CHEVRON = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2398a0aa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 9l4-4 4 4M8 15l4 4 4-4'/%3E%3C/svg%3E")`;
 
-/** Um select que parece texto até o mouse passar: propriedade à la Notion. */
+/** Um select discreto, mas com cara de clicável: propriedade à la Notion. */
 function Inline({ value, onChange, children, ...props }: { value: string; onChange: (value: string) => void; children: React.ReactNode; 'aria-label': string }) {
   return (
     <select
       {...props}
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      className="h-8 max-w-full cursor-pointer appearance-none rounded-[8px] bg-transparent pr-7 pl-2 text-[13px] text-fg outline-none hover:bg-fill-soft focus-visible:ring-2 focus-visible:ring-accent-mark/40"
+      className="h-8 max-w-full cursor-pointer appearance-none rounded-[8px] bg-fill-soft pr-7 pl-2.5 ring-1 ring-line-soft hover:ring-line text-[13px] text-fg outline-none hover:bg-fill focus-visible:ring-2 focus-visible:ring-accent-mark/40"
       style={{ backgroundImage: CHEVRON, backgroundRepeat: 'no-repeat', backgroundPosition: 'right 8px center', backgroundSize: '11px' }}
     >
       {children}

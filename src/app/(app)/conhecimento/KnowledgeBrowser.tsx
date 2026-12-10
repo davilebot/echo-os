@@ -10,25 +10,12 @@ import { Sheet } from '@/components/sheet';
 import { useToast } from '@/components/toast';
 import { Badge, Button, EmptyState, Field, Input, PageHeader, Select, cx } from '@/components/ui';
 import { relativeTime } from '@/lib/format';
-import { PAGE_KINDS, PAGE_STATUS, kindIcon, kindLabel, type Area, type PageStatus } from '@/lib/knowledge';
-import { AreaOptions, DeletePageSheet } from './parts';
+import { PAGE_KINDS, PAGE_STATUS, isClientPage as isClient, kindIcon, kindLabel, type Area, type KnowledgeRow, type PageStatus } from '@/lib/knowledge';
+import { AreaOptions, DeletePageSheet, MoveSheet } from './parts';
+import { KnowledgeTree } from './KnowledgeTree';
 import { archivePage, createArea, createKnowledgePage, deleteArea, deletePage, moveArea, renameArea, updatePageMeta } from './actions';
 import { ImportSkill } from './ImportSkill';
 
-export type KnowledgeRow = {
-  id: number;
-  title: string;
-  kind: string;
-  status: string;
-  areaId: number | null;
-  entityType: string | null;
-  entityId: number | null;
-  client: string | null;
-  updatedAt: string;
-  owner: string | null;
-  backlinks: number;
-  archived: boolean;
-};
 
 /** O que está selecionado à esquerda: todas, uma área, as presas a clientes ou as arquivadas. */
 type View = 'todas' | 'clientes' | 'arquivadas' | number;
@@ -41,8 +28,6 @@ type Dialog =
   | { type: 'area-renomear'; area: Area }
   | { type: 'area-apagar'; area: Area; count: number };
 
-const isClient = (r: KnowledgeRow) => r.entityType === 'conta';
-
 export function KnowledgeBrowser({ areas, rows, canManage }: { areas: Area[]; rows: KnowledgeRow[]; canManage: boolean }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -50,6 +35,8 @@ export function KnowledgeBrowser({ areas, rows, canManage }: { areas: Area[]; ro
   const toast = useToast();
   const [pending, start] = useTransition();
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  // ?nova=Título vem do Ctrl K: abre a mesma janela de nova página, com o título já escrito.
+  const nova = params.get('nova');
 
   const rawView = params.get('area') ?? 'todas';
   const view: View = rawView === 'clientes' || rawView === 'arquivadas' ? rawView : /^\d+$/.test(rawView) && areas.some((a) => a.id === Number(rawView)) ? Number(rawView) : 'todas';
@@ -103,7 +90,7 @@ export function KnowledgeBrowser({ areas, rows, canManage }: { areas: Area[]; ro
         ]
       : [
           { label: 'Abrir', onSelect: () => router.push(`/paginas/${r.id}`) },
-          ...(isClient(r) ? [] : [{ label: 'Mover para outra área', onSelect: () => setDialog({ type: 'mover', page: r }) }]),
+          ...(isClient(r) ? [] : [{ label: 'Mover', onSelect: () => setDialog({ type: 'mover', page: r }) }]),
           { label: 'Arquivar', onSelect: () => run(() => archivePage(r.id, true), 'Página arquivada.', () => run(() => archivePage(r.id, false))) },
           { label: 'Apagar de vez', danger: true, onSelect: () => setDialog({ type: 'apagar', page: r }) },
         ];
@@ -124,56 +111,23 @@ export function KnowledgeBrowser({ areas, rows, canManage }: { areas: Area[]; ro
           </>
         }
       />
-      <div className="mx-auto grid w-full max-w-[1180px] grid-cols-[minmax(0,1fr)] gap-6 px-5 pt-4 pb-36 md:grid-cols-[220px_minmax(0,1fr)] md:px-12">
-        {/* Áreas */}
-        <nav aria-label="Áreas do Conhecimento" className="hidden content-start gap-4 md:grid">
-          <ul className="grid gap-0.5">
-            <AreaItem label="Todas as páginas" icon="livro" count={counts.todas} active={view === 'todas'} onClick={() => setParam('area', null)} />
-          </ul>
-          <div className="grid gap-1">
-            <div className="flex items-center justify-between px-2.5">
-              <h2 className="caps">Áreas</h2>
-              {canManage ? (
-                <button type="button" onClick={() => setDialog({ type: 'area-nova' })} aria-label="Nova área" title="Nova área" className="grid size-6 cursor-pointer place-items-center rounded-[7px] text-fg-3 hover:bg-fill hover:text-fg">
-                  <Icon name="mais" className="size-3.5" />
-                </button>
-              ) : null}
-            </div>
-            <ul className="grid gap-0.5">
-              {sharedAreas.map((a, i) => (
-                <AreaItem
-                  key={a.id}
-                  label={a.name}
-                  icon="espaco"
-                  count={counts.area(a.id)}
-                  active={view === a.id}
-                  onClick={() => setParam('area', String(a.id))}
-                  menu={
-                    canManage
-                      ? [
-                          { label: 'Renomear', onSelect: () => setDialog({ type: 'area-renomear', area: a }) },
-                          ...(i > 0 ? [{ label: 'Subir', onSelect: () => run(() => moveArea(a.id, -1)) }] : []),
-                          ...(i < sharedAreas.length - 1 ? [{ label: 'Descer', onSelect: () => run(() => moveArea(a.id, 1)) }] : []),
-                          { label: 'Apagar área', danger: true, onSelect: () => setDialog({ type: 'area-apagar', area: a, count: rows.filter((r) => r.areaId === a.id && !isClient(r)).length }) },
-                        ]
-                      : undefined
-                  }
-                />
-              ))}
-              {areas
-                .filter((a) => a.kind === 'pessoal')
-                .map((a) => (
-                  <AreaItem key={a.id} label="Pessoal" hint="só você vê" icon="pessoas" count={counts.area(a.id)} active={view === a.id} onClick={() => setParam('area', String(a.id))} />
-                ))}
-            </ul>
-          </div>
-          {counts.clientes || counts.arquivadas ? (
-            <ul className="grid gap-0.5 border-t border-line-soft pt-3">
-              {counts.clientes ? <AreaItem label="Presas a clientes" icon="empresa" count={counts.clientes} active={view === 'clientes'} onClick={() => setParam('area', 'clientes')} /> : null}
-              {counts.arquivadas ? <AreaItem label="Arquivadas" icon="caixa" count={counts.arquivadas} active={view === 'arquivadas'} onClick={() => setParam('area', 'arquivadas')} /> : null}
-            </ul>
-          ) : null}
-        </nav>
+      <div className="mx-auto grid w-full max-w-[1180px] grid-cols-[minmax(0,1fr)] gap-6 px-5 pt-4 pb-36 md:px-12">
+        <KnowledgeTree
+          areas={areas}
+          rows={rows}
+          active={{ view }}
+          onNewArea={canManage ? () => setDialog({ type: 'area-nova' }) : undefined}
+          areaMenu={(a, i, list) =>
+            canManage && a.kind !== 'pessoal'
+              ? [
+                  { label: 'Renomear', onSelect: () => setDialog({ type: 'area-renomear', area: a }) },
+                  ...(i > 0 ? [{ label: 'Subir', onSelect: () => run(() => moveArea(a.id, -1)) }] : []),
+                  ...(i < list.length - 1 ? [{ label: 'Descer', onSelect: () => run(() => moveArea(a.id, 1)) }] : []),
+                  { label: 'Apagar área', danger: true, onSelect: () => setDialog({ type: 'area-apagar', area: a, count: rows.filter((r) => r.areaId === a.id && !isClient(r)).length }) },
+                ]
+              : undefined
+          }
+        />
 
         {/* Páginas */}
         <section className="grid content-start gap-3">
@@ -275,16 +229,29 @@ export function KnowledgeBrowser({ areas, rows, canManage }: { areas: Area[]; ro
         </section>
       </div>
 
-      {dialog?.type === 'nova' ? <NewPageSheet areas={areas} defaultArea={typeof view === 'number' ? view : (sharedAreas[0]?.id ?? areas[0]?.id)} defaultKind={kind} onClose={() => setDialog(null)} /> : null}
+      {dialog?.type === 'nova' || nova !== null ? (
+        <NewPageSheet
+          key={nova ?? ''}
+          areas={areas}
+          defaultArea={typeof view === 'number' ? view : (sharedAreas[0]?.id ?? areas[0]?.id)}
+          defaultKind={kind}
+          defaultTitle={nova ?? ''}
+          onClose={() => {
+            setDialog(null);
+            if (nova !== null) setParam('nova', null);
+          }}
+        />
+      ) : null}
 
       {dialog?.type === 'mover' ? (
         <MoveSheet
           page={dialog.page}
           areas={areas}
+          rows={rows}
           onClose={() => setDialog(null)}
-          onMove={(areaId) => {
+          onMove={(to) => {
             setDialog(null);
-            run(() => updatePageMeta(dialog.page.id, { areaId }), `Movida para ${areaById.get(areaId)?.name ?? 'a área'}.`);
+            run(() => updatePageMeta(dialog.page.id, to), 'Página movida.');
           }}
         />
       ) : null}
@@ -345,34 +312,9 @@ export function KnowledgeBrowser({ areas, rows, canManage }: { areas: Area[]; ro
   );
 }
 
-function AreaItem({ label, hint, icon, count, active, onClick, menu }: { label: string; hint?: string; icon: 'livro' | 'espaco' | 'pessoas' | 'empresa' | 'caixa'; count: number; active: boolean; onClick: () => void; menu?: Array<{ label: string; onSelect: () => void; danger?: boolean }> }) {
-  return (
-    <li className="group/blk relative flex items-center">
-      <button
-        type="button"
-        onClick={onClick}
-        aria-current={active ? 'page' : undefined}
-        className={cx('flex h-9 w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-ctl px-2.5 text-left text-[13.5px] transition-colors hover:bg-fill-soft', active ? 'bg-fill font-medium text-fg [&>svg]:text-accent-mark' : 'text-fg-2')}
-      >
-        <Icon name={icon} className="size-4 shrink-0 text-fg-3" />
-        <span className="min-w-0 flex-1 truncate">
-          {label}
-          {hint ? <span className="ml-1.5 text-[11.5px] font-normal text-fg-4">{hint}</span> : null}
-        </span>
-        <span className={cx('text-[12px] text-fg-4 tabular-nums', menu && 'group-hover/blk:invisible group-focus-within/blk:invisible pointer-coarse:invisible')}>{count}</span>
-      </button>
-      {menu ? (
-        <span className="absolute right-1">
-          <MoreMenu quiet label={`Ações da área ${label}`} items={menu} />
-        </span>
-      ) : null}
-    </li>
-  );
-}
-
-function NewPageSheet({ areas, defaultArea, defaultKind, onClose }: { areas: Area[]; defaultArea?: number; defaultKind: string; onClose: () => void }) {
+function NewPageSheet({ areas, defaultArea, defaultKind, defaultTitle, onClose }: { areas: Area[]; defaultArea?: number; defaultKind: string; defaultTitle: string; onClose: () => void }) {
   const [pending, start] = useTransition();
-  const [title, setTitle] = useState('');
+  const [title, setTitle] = useState(defaultTitle);
   const [areaId, setAreaId] = useState(String(defaultArea ?? ''));
   const [kind, setKind] = useState(defaultKind || 'documento');
   const submit = () => start(() => createKnowledgePage({ title, areaId: areaId ? Number(areaId) : undefined, kind }));
@@ -403,7 +345,7 @@ function NewPageSheet({ areas, defaultArea, defaultKind, onClose }: { areas: Are
         <Field label="Título" htmlFor="np-title">
           <Input id="np-title" data-autofocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Ex.: Processo de onboarding" />
         </Field>
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid items-start gap-4 sm:grid-cols-2">
           <Field label="Área" htmlFor="np-area" hint="Pessoal só você vê.">
             <Select id="np-area" value={areaId} onChange={(e) => setAreaId(e.target.value)}>
               <AreaOptions areas={areas} />
@@ -421,34 +363,6 @@ function NewPageSheet({ areas, defaultArea, defaultKind, onClose }: { areas: Are
         </div>
         <button type="submit" hidden />
       </form>
-    </Sheet>
-  );
-}
-
-function MoveSheet({ page, areas, onClose, onMove }: { page: KnowledgeRow; areas: Area[]; onClose: () => void; onMove: (areaId: number) => void }) {
-  const [areaId, setAreaId] = useState(String(page.areaId ?? areas[0]?.id ?? ''));
-  return (
-    <Sheet
-      open
-      onClose={onClose}
-      title="Mover para outra área"
-      description={`"${page.title}"`}
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose}>
-            Cancelar
-          </Button>
-          <Button onClick={() => onMove(Number(areaId))} disabled={!areaId || Number(areaId) === page.areaId}>
-            Mover
-          </Button>
-        </>
-      }
-    >
-      <Field label="Área" htmlFor="mv-area">
-        <Select id="mv-area" data-autofocus value={areaId} onChange={(e) => setAreaId(e.target.value)}>
-          <AreaOptions areas={areas} />
-        </Select>
-      </Field>
     </Sheet>
   );
 }

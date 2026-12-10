@@ -28,3 +28,32 @@ export const kindIcon = (kind: string): IconName => PAGE_KINDS[kind as PageKind]
 /** Uma área como as telas a mostram: o pessoal de cada um vira só "Pessoal". */
 export type Area = { id: number; name: string; kind: 'pessoal' | 'departamento' | 'empresa' };
 export const areaName = (env: { name: string; kind: string }) => (env.kind === 'pessoal' ? 'Pessoal' : env.name);
+
+/** Uma página como a lista e a árvore do Conhecimento a mostram. */
+export type KnowledgeRow = {
+  id: number;
+  title: string;
+  kind: string;
+  status: string;
+  areaId: number | null;
+  parentId: number | null;
+  entityType: string | null;
+  entityId: number | null;
+  client: string | null;
+  updatedAt: string;
+  owner: string | null;
+  backlinks: number;
+  archived: boolean;
+};
+
+export const isClientPage = (r: { entityType: string | null }) => r.entityType === 'conta';
+
+/** A página e todas as que estão dentro dela, em qualquer nível. */
+export function subtreeIds(rows: Array<{ id: number; parentId: number | null }>, rootId: number) {
+  const ids = new Set([rootId]);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const r of rows) if (r.parentId !== null && ids.has(r.parentId) && !ids.has(r.id)) ids.add(r.id), (grew = true);
+  }
+  return ids;
+}
