@@ -1,10 +1,10 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useState, useTransition, type ReactNode } from 'react';
+import { useEffect, useState, useTransition, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
-import { createClient, logInteraction, raiseSignal, resolveSignal, updateContract, type ContractInput, type ContractItemInput } from '@/app/(app)/account-actions';
+import { addContact, createClient, logInteraction, raiseSignal, resolveSignal, updateClient, updateContract, type ContractInput, type ContractItemInput } from '@/app/(app)/account-actions';
 import { cx } from '@/components/cx';
 import { Icon } from '@/components/icons';
 import { useToast } from '@/components/toast';
@@ -27,12 +27,22 @@ export function Label({ text, children, className }: { text: string; children: R
 
 /** Painel que abre por cima, em vez de mandar para outra tela. */
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
   // Portal: o cabeçalho tem desfoque, que prenderia o "fixed" dentro dele.
   return createPortal(
     <div className="fixed inset-0 z-[70] grid place-items-end md:place-items-center" role="dialog" aria-label={title}>
       <button type="button" aria-label="Fechar" className="absolute inset-0 bg-[var(--scrim)] animate-[fade-in_200ms]" onClick={onClose} />
       <div className="relative max-h-[90dvh] w-full overflow-y-auto rounded-t-sheet bg-surface p-6 shadow-pop md:w-[560px] md:rounded-sheet md:p-8">
-        <h2 className="mb-6 font-display text-[21px] font-semibold tracking-[-0.02em]">{title}</h2>
+        <header className="mb-6 flex items-start justify-between gap-4">
+          <h2 className="font-display text-[21px] font-semibold tracking-[-0.02em]">{title}</h2>
+          <button type="button" onClick={onClose} aria-label="Fechar" className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-full bg-fill-soft text-fg-2 hover:text-fg">
+            <Icon name="fechar" className="size-4" />
+          </button>
+        </header>
         {children}
       </div>
     </div>,
@@ -314,6 +324,120 @@ export function EditContractButton({ contractId, status, value }: { contractId: 
             <div className="flex justify-end gap-2 sm:col-span-2">
               <Button variant="ghost" onClick={() => setOpen(false)}>Cancelar</Button>
               <Button type="submit" disabled={pending}>Salvar contrato</Button>
+            </div>
+          </form>
+        </Sheet>
+      ) : null}
+    </>
+  );
+}
+
+export type ClientValues = { tradeName: string; cnpj: string | null; city: string | null; uf: string | null; segmentId: number | null; ownerId: number };
+
+/** Corrige os dados da empresa e o dono da conta depois do cadastro. */
+export function EditClientButton({ accountId, value, segments, people }: { accountId: number; value: ClientValues; segments: Option[]; people: Option[] }) {
+  const [open, setOpen] = useState(false);
+  const [pending, start] = useTransition();
+  const toast = useToast();
+  const router = useRouter();
+  return (
+    <>
+      <Button variant="secondary" size="sm" onClick={() => setOpen(true)}>Editar</Button>
+      {open ? (
+        <Sheet title="Dados do cliente" onClose={() => setOpen(false)}>
+          <form
+            className="grid gap-5 sm:grid-cols-2"
+            action={(form) =>
+              start(async () => {
+                const r = await updateClient(accountId, {
+                  tradeName: String(form.get('tradeName') ?? ''),
+                  cnpj: String(form.get('cnpj') ?? ''),
+                  city: String(form.get('city') ?? ''),
+                  uf: String(form.get('uf') ?? ''),
+                  segmentId: Number(form.get('segmentId')) || null,
+                  ownerId: Number(form.get('ownerId')),
+                });
+                if (!r.ok) return toast(r.error);
+                toast('Dados salvos.');
+                setOpen(false);
+                router.refresh();
+              })
+            }
+          >
+            <Label text="Nome do cliente" className="sm:col-span-2"><input name="tradeName" required autoFocus defaultValue={value.tradeName} className={field} /></Label>
+            <Label text="CNPJ"><input name="cnpj" inputMode="numeric" placeholder="só números" defaultValue={value.cnpj ?? ''} className={cx(field, 'tabular-nums')} /></Label>
+            <Label text="Segmento">
+              <select name="segmentId" className={field} defaultValue={value.segmentId ?? ''}>
+                <option value="">Sem segmento</option>
+                {segments.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            </Label>
+            <Label text="Cidade"><input name="city" defaultValue={value.city ?? ''} className={field} /></Label>
+            <Label text="UF"><input name="uf" maxLength={2} defaultValue={value.uf ?? ''} className={cx(field, 'uppercase')} /></Label>
+            <Label text="Dono da conta" className="sm:col-span-2">
+              <select name="ownerId" className={field} defaultValue={value.ownerId}>
+                {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            </Label>
+            <div className="flex justify-end gap-2 sm:col-span-2">
+              <Button variant="ghost" onClick={() => setOpen(false)}>Cancelar</Button>
+              <Button type="submit" disabled={pending}>Salvar</Button>
+            </div>
+          </form>
+        </Sheet>
+      ) : null}
+    </>
+  );
+}
+
+const CONTACT_ROLES: Array<[string, string]> = [['decisor', 'Decide'], ['operacional', 'Opera'], ['financeiro', 'Financeiro'], ['aprovador_icp', 'Aprova o ICP']];
+
+/** Pessoa do lado do cliente, com o papel dela na conta. */
+export function AddContactButton({ accountId }: { accountId: number }) {
+  const [open, setOpen] = useState(false);
+  const [pending, start] = useTransition();
+  const toast = useToast();
+  const router = useRouter();
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} className="cursor-pointer text-[12.5px] text-fg-3 hover:text-fg">Adicionar</button>
+      {open ? (
+        <Sheet title="Pessoa do cliente" onClose={() => setOpen(false)}>
+          <form
+            className="grid gap-5 sm:grid-cols-2"
+            action={(form) =>
+              start(async () => {
+                const r = await addContact(accountId, {
+                  name: String(form.get('name') ?? ''),
+                  title: String(form.get('title') ?? ''),
+                  email: String(form.get('email') ?? ''),
+                  phone: String(form.get('phone') ?? ''),
+                  roles: form.getAll('roles').map(String),
+                });
+                if (!r.ok) return toast(r.error);
+                toast('Pessoa adicionada.');
+                setOpen(false);
+                router.refresh();
+              })
+            }
+          >
+            <Label text="Nome"><input name="name" required autoFocus className={field} /></Label>
+            <Label text="Cargo"><input name="title" placeholder="Gerente comercial" className={field} /></Label>
+            <Label text="E-mail"><input name="email" type="email" className={field} /></Label>
+            <Label text="Telefone"><input name="phone" inputMode="tel" className={cx(field, 'tabular-nums')} /></Label>
+            <fieldset className="grid gap-2 sm:col-span-2">
+              <legend className="mb-2 text-[12.5px] text-fg-3">Papel na conta</legend>
+              <div className="flex flex-wrap gap-x-5 gap-y-2">
+                {CONTACT_ROLES.map(([v, t]) => (
+                  <label key={v} className="flex items-center gap-2 text-[13.5px]">
+                    <input type="checkbox" name="roles" value={v} className="size-4 accent-[var(--pri)]" /> {t}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <div className="flex justify-end gap-2 sm:col-span-2">
+              <Button variant="ghost" onClick={() => setOpen(false)}>Cancelar</Button>
+              <Button type="submit" disabled={pending}>Adicionar</Button>
             </div>
           </form>
         </Sheet>

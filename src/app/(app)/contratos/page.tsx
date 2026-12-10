@@ -67,7 +67,7 @@ export default async function ContratosPage() {
                       </span>
                       <span><Badge tone={STATUS[r.status].tone} dot>{STATUS[r.status].label}</Badge></span>
                       <span className="text-[13px] text-fg-2">
-                        {shortDate(r.startOn)} até {r.endOn ? shortDate(r.endOn) : 'sem data'}
+                        {r.endOn ? `${shortDate(r.startOn)} até ${shortDate(r.endOn)}` : `desde ${shortDate(r.startOn)}, sem data de fim`}
                         <span className={cx('block text-[12px]', exposed ? 'text-bad' : 'text-fg-4')}>{r.autoRenew ? 'renova sozinho' : left !== null && left >= 0 && r.status === 'ativo' ? `termina em ${left} ${left === 1 ? 'dia' : 'dias'}, sem renovação` : 'renovação manual'}</span>
                       </span>
                       <span className="text-[13px] text-fg-3">{r.billingDay ? `cobra dia ${r.billingDay}` : 'dia de cobrança não definido'}</span>

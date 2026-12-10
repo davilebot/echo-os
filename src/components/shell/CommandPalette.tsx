@@ -7,6 +7,7 @@ import { useEffect, useState, useTransition } from 'react';
 import { logout } from '@/app/actions';
 import { searchEverything, type SearchHit } from '@/app/(app)/search-actions';
 import { Icon, type IconName } from '@/components/icons';
+import { openNewTask } from '@/components/views/NewTask';
 import { MAIN } from './Sidebar';
 
 const OPEN_EVENT = 'echo:command';
@@ -103,6 +104,10 @@ export function CommandPalette() {
           </Command.Group>
         ) : null}
         <Command.Group heading="Criar">
+          <Command.Item value="nova tarefa" onSelect={() => { setOpen(false); setQuery(''); openNewTask(query); }} className={item}>
+            <Icon name="tarefa" className="text-fg-2" />
+            Nova tarefa{query ? <span className="truncate text-fg-3">“{query}”</span> : null}
+          </Command.Item>
           <Command.Item value="nova página" onSelect={() => go(`/conhecimento?nova=${encodeURIComponent(query)}`)} className={item}>
             <Icon name="pagina" className="text-fg-2" />
             Nova página{query ? <span className="text-fg-3">“{query}”</span> : null}

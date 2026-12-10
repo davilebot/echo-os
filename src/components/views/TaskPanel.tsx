@@ -12,7 +12,7 @@ import { Icon } from '@/components/icons';
 import { useToast } from '@/components/toast';
 import { Badge, Button, ProgressBar, Select, Textarea } from '@/components/ui';
 import { recordDelivery, reviewDelivery } from '@/app/(app)/delivery-actions';
-import { cnpjLabel, dueLabel, initials, plural, relativeTime, shortDate } from '@/lib/format';
+import { cnpjLabel, dueLabel, initials, isFullDate, plural, relativeTime, shiftedNote, shortDate } from '@/lib/format';
 
 type Result = { ok: true } | { ok: false; error: string };
 
@@ -158,12 +158,18 @@ export function TaskPanel() {
                 {due && due.tone !== 'gray' ? <Badge tone={due.tone}>{due.text}</Badge> : null}
                 {task.routine ? <span className="text-[12px] text-fg-4">Passo {task.routine.step} de {task.routine.total} da rotina {task.routine.name}</span> : null}
               </div>
-              <input
+              {/* Textarea que cresce com o texto: título longo quebra a linha em vez de sumir no celular. */}
+              <textarea
                 defaultValue={task.title}
                 aria-label="Título"
+                rows={1}
                 onBlur={(e) => e.target.value !== task.title && run(() => updateTask(task.id, 'title', e.target.value))}
-                onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
-                className="w-full rounded-ctl bg-transparent font-display text-[22px] leading-tight font-semibold tracking-[-0.025em] outline-none focus:bg-sunken"
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter') return;
+                  e.preventDefault();
+                  (e.target as HTMLTextAreaElement).blur();
+                }}
+                className="w-full resize-none rounded-ctl bg-transparent font-display text-[22px] leading-tight font-semibold tracking-[-0.025em] text-balance outline-none [field-sizing:content] focus:bg-sunken"
               />
             </div>
 
@@ -178,12 +184,14 @@ export function TaskPanel() {
                   <Button capsule onClick={() => run(() => answerDecision(task.id, 'sim'), 'Resposta registrada. A rotina seguiu.')}>Sim</Button>
                   <Button variant="secondary" onClick={() => run(() => answerDecision(task.id, 'nao'), 'Resposta registrada. A rotina seguiu.')}>Não</Button>
                 </>
-              ) : task.category === 'a_fazer' ? (
-                <Button capsule onClick={() => run(() => startTask(task.id))}>Iniciar</Button>
               ) : (
-                <Button capsule disabled={required > 0} title={required ? 'Falta item obrigatório do checklist' : undefined} onClick={() => run(() => completeTask(task.id), 'Tarefa concluída')}>
-                  Concluir
-                </Button>
+                <>
+                  {/* Concluir direto, sem passar por Iniciar: tarefa curta se resolve num clique. */}
+                  <Button capsule disabled={required > 0} title={required ? 'Falta item obrigatório do checklist' : undefined} onClick={() => run(() => completeTask(task.id), 'Tarefa concluída')}>
+                    Concluir
+                  </Button>
+                  {task.category === 'a_fazer' ? <Button variant="secondary" onClick={() => run(() => startTask(task.id), 'Tarefa em andamento')}>Iniciar</Button> : null}
+                </>
               )}
               {!task.block && !done && task.routine?.kind !== 'decisao' ? (
                 <Button variant="secondary" onClick={() => setBlocking((v) => !v)}>
@@ -240,7 +248,15 @@ export function TaskPanel() {
                 </select>
               </Prop>
               <Prop label="Prazo">
-                <input type="date" aria-label="Prazo" defaultValue={task.dueOn ?? ''} onChange={(e) => run(() => updateTask(task.id, 'dueOn', e.target.value || null))} className={quiet} />
+                <input type="date" aria-label="Prazo" defaultValue={task.dueOn ?? ''} onChange={(e) => {
+                    const due = e.target.value;
+                    if (due && !isFullDate(due)) return;
+                    run(async () => {
+                      const result = await updateTask(task.id, 'dueOn', due || null);
+                      if (result.ok && result.moved) toast(shiftedNote(result.moved));
+                      return result;
+                    });
+                  }} className={quiet} />
               </Prop>
               <Prop label="Prioridade">
                 <select aria-label="Prioridade" value={task.priorityId ?? ''} onChange={(e) => run(() => updateTask(task.id, 'priorityId', e.target.value ? Number(e.target.value) : null))} className={quiet}>
