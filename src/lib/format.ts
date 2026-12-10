@@ -75,3 +75,9 @@ export function relativeTime(date: Date | string): string {
 }
 
 export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** Aviso de quando mudar um prazo empurrou os passos seguintes da rotina. */
+export const shiftedNote = (moved: number) => (moved === 1 ? 'Prazo salvo. O passo seguinte andou junto.' : `Prazo salvo. Os ${moved} passos seguintes andaram junto.`);
+
+/** Data digitada pela metade (ano com menos de 4 dígitos) não vai para o servidor. */
+export const isFullDate = (iso: string) => /^(19|20)\d{2}-\d{2}-\d{2}$/.test(iso);
