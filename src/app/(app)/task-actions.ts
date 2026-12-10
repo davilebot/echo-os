@@ -259,6 +259,16 @@ export async function addCheck(taskId: number, text: string, required: boolean):
 }
 
 /** Comentário com @Nome avisa a pessoa na Caixa de entrada. */
+/** Apaga um comentário próprio. */
+export async function deleteComment(commentId: number): Promise<Result> {
+  const me = await getMe();
+  const [row] = await db.select().from(comments).where(eq(comments.id, commentId));
+  if (!row || row.authorId !== me.id) return { ok: false, error: 'Só quem escreveu apaga o comentário.' };
+  await db.delete(comments).where(eq(comments.id, commentId));
+  revalidatePath('/', 'layout');
+  return { ok: true };
+}
+
 export async function addComment(taskId: number, body: string): Promise<Result> {
   const me = await getMe();
   const task = await guard(me, taskId);
@@ -297,6 +307,15 @@ export async function resolveBlock(blockId: number): Promise<Result> {
   const [doing] = await db.select().from(statuses).where(eq(statuses.category, 'em_andamento')).orderBy(asc(statuses.position)).limit(1);
   await db.update(tasks).set({ statusId: doing.id }).where(eq(tasks.id, block.taskId));
   await audit(me, 'tarefa', block.taskId, 'bloqueio_resolvido', null, null);
+  // O tempo esperando o outro lado não vira atraso de quem executa: o prazo que já
+  // passou anda os dias de bloqueio (e a rotina junto), sem ficar antes de hoje.
+  const today = todayISO();
+  const [task] = await db.select({ dueOn: tasks.dueOn }).from(tasks).where(eq(tasks.id, block.taskId));
+  const waited = daysBetween(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(block.openedAt), today);
+  if (task?.dueOn && task.dueOn < today && waited > 0) {
+    const next = addDays(task.dueOn, waited);
+    await updateTask(block.taskId, 'dueOn', next < today ? today : next);
+  }
   revalidatePath('/', 'layout');
   return { ok: true };
 }

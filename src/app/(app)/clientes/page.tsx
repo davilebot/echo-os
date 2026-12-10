@@ -16,12 +16,21 @@ import { HEALTH_TONE, STATUS_TONE } from '@/lib/tones';
 export const metadata = { title: 'Clientes' };
 
 /** Base de clientes: cada coluna é um campo calculado ou da base, nunca texto solto. */
-export default async function ClientesPage({ searchParams }: { searchParams: Promise<{ responsavel?: string; saude?: string }> }) {
+export default async function ClientesPage({ searchParams }: { searchParams: Promise<{ responsavel?: string; saude?: string; situacao?: string; servico?: string; q?: string }> }) {
   const me = await getMe();
-  const { responsavel, saude } = await searchParams;
+  const { responsavel, saude, situacao, servico, q } = await searchParams;
+  const term = q?.trim().toLocaleLowerCase('pt-BR');
   const all = await listAccounts(me);
   const owners = [...new Map(all.map((a) => [a.ownerId, a.owner])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
-  const accounts = all.filter((a) => (!responsavel || String(a.ownerId) === responsavel) && (!saude || a.health === saude));
+  const serviceNames = [...new Set(all.flatMap((a) => a.services.map((s) => s.name)))].sort();
+  const accounts = all.filter(
+    (a) =>
+      (!responsavel || String(a.ownerId) === responsavel) &&
+      (!saude || a.health === saude) &&
+      (!situacao || a.status === situacao) &&
+      (!servico || a.services.some((s) => s.name === servico)) &&
+      (!term || `${a.name} ${a.segment ?? ''} ${a.city ?? ''}`.toLocaleLowerCase('pt-BR').includes(term)),
+  );
   const money$ = canSeeMoney(me);
   const [team, segments, catalog] = me.role === 'diretoria'
     ? await Promise.all([
@@ -45,9 +54,12 @@ export default async function ClientesPage({ searchParams }: { searchParams: Pro
         <ClientsNav current="clientes" />
         {all.length > 1 ? (
           <FilterBar
+            search="Buscar cliente"
             filters={[
               ...(owners.length > 1 ? [{ name: 'responsavel', label: 'Todos os responsáveis', options: owners.map(([id, name]) => ({ value: String(id), label: name })) }] : []),
               { name: 'saude', label: 'Qualquer saúde', options: Object.entries(HEALTH_LABEL).map(([value, label]) => ({ value, label })) },
+              { name: 'situacao', label: 'Qualquer situação', options: Object.entries(STATUS_LABEL).map(([value, label]) => ({ value, label })) },
+              ...(serviceNames.length > 1 ? [{ name: 'servico', label: 'Todos os serviços', options: serviceNames.map((n) => ({ value: n, label: n })) }] : []),
             ]}
           />
         ) : null}

@@ -21,7 +21,7 @@ import { db } from '@/db';
 import { people as peopleTable, services as servicesTable } from '@/db/schema';
 import { routineTracks } from '@/lib/routine-engine';
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
-import { ClientActions, EditContractButton, RenewContractButton } from '@/components/clients/ClientForms';
+import { ClientActions, EditContractButton, EditInteractionButton, RenewContractButton } from '@/components/clients/ClientForms';
 import { ContactsCard, EditCompanyButton, InlineListValue } from '@/components/clients/CompanyForms';
 import { customLists, listOptions, type ListOption } from '@/lib/list-options';
 import { canConfigure } from '@/lib/access';
@@ -227,7 +227,7 @@ export default async function ClientePage({ params, searchParams }: { params: Pr
           <div className="grid gap-6">
             <section className="grid gap-3">
               <h2 className="caps px-1">Interações</h2>
-              <Interactions items={detail.interactions} />
+              <Interactions items={detail.interactions} types={taxRows.filter((t) => t.taxonomy === 'tipo_interacao')} />
             </section>
             <section className="grid gap-3">
               <h2 className="caps px-1">Conexões</h2>
@@ -256,7 +256,7 @@ async function TasksTab({ id, projectId }: { id: number; projectId?: number }) {
   return <TaskViews rows={rows} options={options} showAccount={false} projectId={projectId} storageKey={`conta:${id}`} />;
 }
 
-function Interactions({ items }: { items: AccountDetail['interactions'] }) {
+function Interactions({ items, types }: { items: AccountDetail['interactions']; types: Array<{ id: number; name: string }> }) {
   if (!items.length) return <EmptyState icon="conversas" title="Nenhuma interação" description="Reuniões, ligações e mensagens importantes ficam aqui, cada uma com ata e próximo passo." />;
   return (
     <ol className="grid gap-3">
@@ -268,6 +268,7 @@ function Interactions({ items }: { items: AccountDetail['interactions'] }) {
               <Badge tone={future ? 'blue' : 'gray'}>{i.type}</Badge>
               <span>{future ? 'Agendada para ' : ''}{new Date(i.at).toLocaleString('pt-BR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' })}</span>
               {i.durationMin ? <span>· {i.durationMin} min</span> : null}
+              <span className="ml-auto"><EditInteractionButton id={i.id} types={types} value={{ typeId: types.find((t) => t.name === i.type)?.id ?? types[0]?.id ?? 0, at: new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date(i.at)), title: i.title, summary: i.summary ?? '', nextStep: i.nextStep ?? '' }} /></span>
             </div>
             <p className="mt-1.5 text-[14.5px] font-semibold">{i.title}</p>
             {i.summary ? <p className="mt-1 text-[13px] text-fg-2">{i.summary}</p> : null}

@@ -5,13 +5,13 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useState, useTransition, type ReactNode } from 'react';
 
 import { getTaskDetail, type TaskDetail } from '@/app/(app)/task-detail';
-import { addCheck, addComment, answerDecision, blockTask, completeTask, resolveBlock, saveTaskDescription, startTask, toggleCheck, updateTask } from '@/app/(app)/task-actions';
+import { addCheck, addComment, answerDecision, deleteComment, blockTask, completeTask, resolveBlock, saveTaskDescription, startTask, toggleCheck, updateTask } from '@/app/(app)/task-actions';
 import { cx } from '@/components/cx';
 import { BlockEditor } from '@/components/editor/BlockEditor';
 import { Icon } from '@/components/icons';
 import { useToast } from '@/components/toast';
 import { Badge, Button, ProgressBar, Select, Textarea } from '@/components/ui';
-import { recordDelivery, reviewDelivery } from '@/app/(app)/delivery-actions';
+import { recordDelivery, removeDelivery, reviewDelivery } from '@/app/(app)/delivery-actions';
 import { cnpjLabel, dueLabel, initials, isFullDate, plural, relativeTime, shiftedNote, shortDate, todayISO } from '@/lib/format';
 import { onForm } from '@/components/form-submit';
 
@@ -408,9 +408,14 @@ export function TaskPanel() {
                           {d.link ? <a href={d.link} target="_blank" rel="noreferrer" className="text-accent hover:underline">{task.delivery?.counted === false ? 'material' : 'arquivo'}</a> : null}
                           {dup ? <Badge tone="amber">{dup === 1 ? '1 repetida' : `${dup} repetidas`}</Badge> : null}
                           {d.review ? <Badge tone={d.review.rejected ? 'amber' : 'green'}>{plural(d.review.approved, 'aprovada', 'aprovadas')}, {plural(d.review.rejected, 'rejeitada', 'rejeitadas')}</Badge> : task.delivery?.requiresReview ? <Badge tone="gray">Sem conferência</Badge> : null}
-                          {task.delivery?.requiresReview ? (
-                            <button type="button" onClick={() => setReviewing(reviewing === d.id ? null : d.id)} className="ml-auto cursor-pointer font-medium text-accent hover:underline">Conferir</button>
-                          ) : null}
+                          <span className="ml-auto flex items-center gap-3">
+                            {task.delivery?.requiresReview ? (
+                              <button type="button" onClick={() => setReviewing(reviewing === d.id ? null : d.id)} className="cursor-pointer font-medium text-accent hover:underline">Conferir</button>
+                            ) : null}
+                            {!done ? (
+                              <button type="button" onClick={() => run(() => removeDelivery(d.id), 'Registro desfeito')} className="cursor-pointer text-fg-3 hover:text-bad hover:underline">Desfazer</button>
+                            ) : null}
+                          </span>
                         </div>
                         {reviewing === d.id ? (
                           <form
@@ -474,6 +479,7 @@ export function TaskPanel() {
                       <div className="min-w-0 flex-1 rounded-inner bg-sunken px-3 py-2 text-[13px]">
                         <div className="mb-0.5 text-[12px] text-fg-3">
                           <b className="font-semibold text-fg">{a.who}</b> · {relativeTime(a.at)}
+                          {a.commentId ? <button type="button" onClick={() => run(() => deleteComment(a.commentId!), 'Comentário apagado')} className="ml-2 cursor-pointer text-fg-4 hover:text-bad hover:underline">Apagar</button> : null}
                         </div>
                         <p className="whitespace-pre-wrap">{a.text}</p>
                       </div>

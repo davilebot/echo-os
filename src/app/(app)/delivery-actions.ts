@@ -98,3 +98,21 @@ export async function reviewDelivery(deliveryId: number, input: { approved: numb
   revalidatePath('/', 'layout');
   return { ok: true };
 }
+
+/** Desfaz uma parcial ou sessão registrada por engano, enquanto a tarefa está aberta. */
+export async function removeDelivery(deliveryId: number): Promise<Result> {
+  const [delivery] = await db.select().from(deliveries).where(eq(deliveries.id, deliveryId));
+  if (!delivery) return { ok: false, error: 'Entrega não encontrada.' };
+  const { me, ok } = await canWork(delivery.taskId);
+  if (!ok) return { ok: false, error: 'Sem acesso a esta entrega.' };
+  const [task] = await db.select({ completedAt: tasks.completedAt }).from(tasks).where(eq(tasks.id, delivery.taskId));
+  if (task?.completedAt) return { ok: false, error: 'A tarefa já foi concluída. Reabra a tarefa para mexer nas entregas.' };
+  await db.transaction(async (tx) => {
+    await tx.delete(deliveryReviews).where(eq(deliveryReviews.deliveryId, deliveryId));
+    await tx.delete(deliveredItems).where(eq(deliveredItems.deliveryId, deliveryId));
+    await tx.delete(deliveries).where(eq(deliveries.id, deliveryId));
+    await tx.insert(auditLog).values({ entityType: 'tarefa', entityId: delivery.taskId, field: 'entrega_desfeita', before: (delivery.declaredQty ?? delivery.topic) as never, actorId: me.id });
+  });
+  revalidatePath('/', 'layout');
+  return { ok: true };
+}

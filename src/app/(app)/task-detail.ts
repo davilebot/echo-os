@@ -38,7 +38,7 @@ import { deliveryContext } from '@/lib/deliveries';
 import { getMe } from '@/lib/session';
 import { taskOptions, type Options } from '@/lib/tasks';
 
-export type ActivityItem = { id: string; kind: 'comentario' | 'mudanca'; who: string | null; at: string; text: string };
+export type ActivityItem = { id: string; kind: 'comentario' | 'mudanca'; who: string | null; at: string; text: string; /** Comentário de quem está vendo: pode apagar. */ commentId?: number };
 
 export type TaskDetail = {
   id: number;
@@ -162,7 +162,7 @@ export async function getTaskDetail(taskId: number): Promise<TaskDetail | null> 
       .leftJoin(icpVersions, eq(icpVersions.id, deliveries.icpVersionId))
       .where(eq(deliveries.taskId, taskId))
       .orderBy(asc(deliveries.deliveredOn)),
-    db.select({ id: comments.id, body: comments.body, at: comments.createdAt, who: people.name }).from(comments).leftJoin(people, eq(people.id, comments.authorId)).where(and(eq(comments.entityType, 'tarefa'), eq(comments.entityId, taskId))),
+    db.select({ id: comments.id, body: comments.body, at: comments.createdAt, who: people.name, authorId: comments.authorId }).from(comments).leftJoin(people, eq(people.id, comments.authorId)).where(and(eq(comments.entityType, 'tarefa'), eq(comments.entityId, taskId))),
     db.select({ id: auditLog.id, field: auditLog.field, after: auditLog.after, at: auditLog.at, who: people.name }).from(auditLog).leftJoin(people, eq(people.id, auditLog.actorId)).where(and(eq(auditLog.entityType, 'tarefa'), eq(auditLog.entityId, taskId))).orderBy(desc(auditLog.at)).limit(40),
     db.select({ type: mentions.sourceType, id: mentions.sourceId }).from(mentions).where(and(eq(mentions.targetType, 'tarefa'), eq(mentions.targetId, taskId))),
     taskOptions(),
@@ -205,7 +205,7 @@ export async function getTaskDetail(taskId: number): Promise<TaskDetail | null> 
 
   const nameOf = (id: unknown, list: Array<{ id: number; name: string }>) => list.find((x) => x.id === Number(id))?.name ?? null;
   const activity: ActivityItem[] = [
-    ...notes.map((c) => ({ id: `c${c.id}`, kind: 'comentario' as const, who: c.who, at: c.at.toISOString(), text: c.body })),
+    ...notes.map((c) => ({ id: `c${c.id}`, kind: 'comentario' as const, who: c.who, at: c.at.toISOString(), text: c.body, commentId: c.authorId === me.id ? c.id : undefined })),
     ...changes.map((a) => {
       let detail = '';
       if (a.field === 'status') detail = nameOf(a.after, options.statuses) ?? '';

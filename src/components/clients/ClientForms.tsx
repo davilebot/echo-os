@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState, useTransition, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
-import { createClient, logInteraction, raiseSignal, renewContract, resolveSignal, updateContract, type ContractInput, type ContractItemInput } from '@/app/(app)/account-actions';
+import { createClient, deleteInteraction, logInteraction, updateInteraction, raiseSignal, renewContract, resolveSignal, updateContract, type ContractInput, type ContractItemInput } from '@/app/(app)/account-actions';
 import { cx } from '@/components/cx';
 import { Icon } from '@/components/icons';
 import { useToast } from '@/components/toast';
@@ -224,35 +224,12 @@ export function ClientActions({ accountId, types, reasons, signals }: { accountI
       <Button variant="secondary" size="sm" onClick={() => setOpen('saude')}>Saúde{signals.length ? ` · ${signals.length}` : ''}</Button>
 
       {open === 'conversa' ? (
-        <Sheet title="Registrar conversa" onClose={() => setOpen(null)}>
-          <form
-            className="grid gap-5 sm:grid-cols-2"
-            onSubmit={onForm((form) =>
-              start(async () =>
-                done(
-                  await logInteraction({ accountId, typeId: Number(form.get('typeId')), at: String(form.get('at')), title: String(form.get('title') ?? ''), summary: String(form.get('summary') ?? ''), nextStep: String(form.get('nextStep') ?? ''), nextOn: String(form.get('nextOn') ?? '') }),
-                  'Conversa registrada.',
-                ),
-              )
-            )}
-          >
-            <Label text="Tipo">
-              <select name="typeId" className={field}>{types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
-            </Label>
-            <Label text="Quando"><input name="at" type="date" defaultValue={todayISO()} className={field} /></Label>
-            <Label text="Assunto" className="sm:col-span-2"><input name="title" required autoFocus className={field} /></Label>
-            <Label text="O que foi falado" className="sm:col-span-2"><textarea name="summary" rows={4} className={cx(field, 'h-auto py-2.5 leading-relaxed')} /></Label>
-            <Label text="Próximo passo"><input name="nextStep" placeholder="Ex.: conferir o pagamento" className={field} /></Label>
-            <Label text="Quando">
-              <input name="nextOn" type="date" className={field} />
-              <span className="text-[12px] text-fg-3">Com data, vira uma tarefa sua.</span>
-            </Label>
-            <div className="flex justify-end gap-2 sm:col-span-2">
-              <Button variant="ghost" onClick={() => setOpen(null)}>Cancelar</Button>
-              <Button type="submit" disabled={pending}>Registrar</Button>
-            </div>
-          </form>
-        </Sheet>
+        <InteractionSheet
+          title="Registrar conversa"
+          types={types}
+          onClose={() => setOpen(null)}
+          onSave={async (v) => done(await logInteraction({ accountId, ...v }), v.at > todayISO() ? 'Agendada. Aparece na agenda do cliente.' : 'Conversa registrada.')}
+        />
       ) : null}
 
       {open === 'saude' ? (
@@ -374,6 +351,75 @@ export function RenewContractButton({ contractId, endOn }: { contractId: number;
             </div>
           </form>
         </Sheet>
+      ) : null}
+    </>
+  );
+}
+
+export type InteractionValue = { typeId: number; at: string; title: string; summary: string; nextStep: string; nextOn?: string };
+
+/** Conversa registrada ou marcada (data futura vai para a agenda). Serve para criar e para corrigir. */
+function InteractionSheet({ title, types, value, onClose, onSave, onDelete }: { title: string; types: Option[]; value?: InteractionValue; onClose: () => void; onSave: (v: InteractionValue) => Promise<void>; onDelete?: () => Promise<void> }) {
+  const [pending, start] = useTransition();
+  return (
+    <Sheet title={title} onClose={onClose}>
+      <form
+        className="grid gap-5 sm:grid-cols-2"
+        onSubmit={onForm((form) =>
+          start(() => onSave({ typeId: Number(form.get('typeId')), at: String(form.get('at')), title: String(form.get('title') ?? ''), summary: String(form.get('summary') ?? ''), nextStep: String(form.get('nextStep') ?? ''), nextOn: String(form.get('nextOn') ?? '') })),
+        )}
+      >
+        <Label text="Tipo">
+          <select name="typeId" defaultValue={value?.typeId} className={field}>{types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
+        </Label>
+        <Label text="Data">
+          <input name="at" type="date" defaultValue={value?.at ?? todayISO()} className={field} />
+          <span className="text-[12px] text-fg-3">Data futura fica na agenda do cliente.</span>
+        </Label>
+        <Label text="Assunto" className="sm:col-span-2"><input name="title" required autoFocus defaultValue={value?.title} className={field} /></Label>
+        <Label text="O que foi falado" className="sm:col-span-2"><textarea name="summary" rows={4} defaultValue={value?.summary} className={cx(field, 'h-auto py-2.5 leading-relaxed')} /></Label>
+        <Label text="Próximo passo"><input name="nextStep" placeholder="Ex.: conferir o pagamento" defaultValue={value?.nextStep} className={field} /></Label>
+        {value ? <span /> : (
+          <Label text="Para quando">
+            <input name="nextOn" type="date" className={field} />
+            <span className="text-[12px] text-fg-3">Com data, vira uma tarefa sua.</span>
+          </Label>
+        )}
+        <div className="flex items-center justify-end gap-2 sm:col-span-2">
+          {onDelete ? (
+            <button type="button" disabled={pending} onClick={() => start(onDelete)} className="mr-auto cursor-pointer text-[13px] font-medium text-bad hover:underline">Apagar</button>
+          ) : null}
+          <Button variant="ghost" onClick={onClose}>Cancelar</Button>
+          <Button type="submit" disabled={pending}>{pending ? 'Salvando…' : 'Salvar'}</Button>
+        </div>
+      </form>
+    </Sheet>
+  );
+}
+
+/** Corrigir ou apagar uma conversa do histórico. */
+export function EditInteractionButton({ id, types, value }: { id: number; types: Option[]; value: InteractionValue }) {
+  const [open, setOpen] = useState(false);
+  const toast = useToast();
+  const router = useRouter();
+  const done = (r: { ok: boolean; error?: string }, msg: string) => {
+    if (!r.ok) return toast(r.error ?? 'Não deu certo.');
+    toast(msg);
+    setOpen(false);
+    router.refresh();
+  };
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} className="cursor-pointer rounded-ctl px-2 py-1 text-[12.5px] font-medium text-fg-3 hover:bg-hover hover:text-fg">Editar</button>
+      {open ? (
+        <InteractionSheet
+          title="Editar conversa"
+          types={types}
+          value={value}
+          onClose={() => setOpen(false)}
+          onSave={async (v) => done(await updateInteraction(id, v), 'Conversa salva.')}
+          onDelete={async () => done(await deleteInteraction(id), 'Conversa apagada.')}
+        />
       ) : null}
     </>
   );

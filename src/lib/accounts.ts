@@ -28,7 +28,7 @@ export type Health = 'boa' | 'atencao' | 'risco';
 export const STATUS_LABEL: Record<AccountStatus, string> = { onboarding: 'Onboarding', ongoing: 'Ongoing', em_risco: 'Em risco', inativo: 'Inativo' };
 export const HEALTH_LABEL: Record<Health, string> = { boa: 'Boa', atencao: 'Atenção', risco: 'Em risco' };
 
-export type HealthCause = { kind: 'atraso' | 'bloqueio' | 'contrato' | 'sinal' | 'cobranca'; label: string; href?: string };
+export type HealthCause = { kind: 'atraso' | 'bloqueio' | 'contrato' | 'sinal' | 'cobranca' | 'contato'; label: string; href?: string };
 
 export type AccountSummary = {
   id: number;
@@ -168,6 +168,14 @@ export async function listAccounts(me: Me, only?: number[]): Promise<AccountSumm
     for (const block of blocks.filter((block) => block.accountId === row.id)) {
       if (health === 'boa') health = 'atencao';
       causes.push({ kind: 'bloqueio', label: `${block.title}: aguardando ${block.waitingOn}` });
+    }
+
+    const lastSeen = lastContacts.find((contact) => contact.accountId === row.id)?.last;
+    const silent = lastSeen ? daysBetween(String(lastSeen).slice(0, 10), today) : null;
+    // Três semanas sem conversa nem reunião com um cliente ativo é sinal de conta esquecida.
+    if (active.length && silent !== null && silent >= 21) {
+      if (health === 'boa') health = 'atencao';
+      causes.push({ kind: 'contato', label: `Sem contato há ${silent} dias` });
     }
 
     const status: AccountStatus = !active.length ? 'inativo' : health === 'risco' ? 'em_risco' : active.some((item) => item.phase === 'onboarding') ? 'onboarding' : 'ongoing';
