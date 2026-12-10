@@ -191,7 +191,13 @@ export function TaskPanel() {
               ) : (
                 <>
                   {/* Concluir direto, sem passar por Iniciar: tarefa curta se resolve num clique. */}
-                  <Button capsule disabled={required > 0} title={required ? 'Falta item obrigatório do checklist' : undefined} onClick={() => run(() => completeTask(task.id), 'Tarefa concluída')}>
+                  {/* Tarefa de entrega: a ação principal é registrar o que foi entregue; dali dá para concluir junto. */}
+                  {task.delivery ? (
+                    <Button capsule onClick={() => { setDelivering(true); requestAnimationFrame(() => document.getElementById('registrar-entrega')?.scrollIntoView({ behavior: 'smooth', block: 'center' })); }}>
+                      {task.delivery.counted ? 'Registrar entrega' : 'Registrar sessão'}
+                    </Button>
+                  ) : null}
+                  <Button capsule={!task.delivery} variant={task.delivery ? 'secondary' : undefined} disabled={required > 0} title={required ? 'Falta item obrigatório do checklist' : undefined} onClick={() => run(() => completeTask(task.id), 'Tarefa concluída')}>
                     Concluir
                   </Button>
                   {task.category === 'a_fazer' ? <Button variant="secondary" onClick={() => run(() => startTask(task.id), 'Tarefa em andamento')}>Iniciar</Button> : null}
@@ -207,6 +213,12 @@ export function TaskPanel() {
                 <Link href={`/clientes/${task.account.id}?aba=icp`} className="inline-flex h-9 items-center rounded-full px-3 text-[13px] font-medium text-accent hover:bg-hover">
                   Abrir o ICP
                 </Link>
+              ) : null}
+              {task.routine?.kind === 'decisao' && !done && task.routine.yes ? (
+                <span className="basis-full text-[12px] text-fg-3">
+                  Sim: {task.routine.yes}. Não: {task.routine.no}.
+                  {task.before.some((d) => !d.done) ? ` Antes, conclua "${task.before.find((d) => !d.done)!.title}".` : ''}
+                </span>
               ) : null}
               {required > 0 && !done && !task.block ? <span className="text-[12px] text-fg-3">{required === 1 ? 'Falta 1 item obrigatório' : `Faltam ${required} itens obrigatórios`}</span> : null}
             </div>
@@ -281,10 +293,6 @@ export function TaskPanel() {
               ) : null}
             </div>
 
-            <section className="grid gap-2 border-t border-line-soft pt-5">
-              <h3 className="text-[13px] font-semibold">Descrição</h3>
-              <BlockEditor initial={task.description} onSave={(doc) => saveTaskDescription(task.id, doc)} placeholder="Descreva a tarefa. Digite @ para ligar a um cliente, página ou outra tarefa." />
-            </section>
 
             <Section title="Checklist" count={task.checklist.length}>
               <ul className="grid">
@@ -326,7 +334,7 @@ export function TaskPanel() {
                     <li key={`b${d.id}`}>
                       <button type="button" onClick={() => open(d.id)} className="flex min-h-9 w-full cursor-pointer items-center gap-2 rounded-ctl px-2 text-left hover:bg-hover">
                         <span className="w-24 shrink-0 text-fg-3">Depende de</span>
-                        <span className={cx('truncate', d.done && 'text-fg-3 line-through')}>{d.title}</span>
+                        <span className={cx('min-w-0 truncate', d.done && 'text-fg-3 line-through')}>{d.title}</span>
                         {!d.done ? <Badge tone="amber" className="ml-auto">Esperando</Badge> : null}
                       </button>
                     </li>
@@ -345,7 +353,7 @@ export function TaskPanel() {
             ) : null}
 
             {task.delivery || task.deliveries.length ? (
-              <Section title="Entregas" count={task.deliveries.length} action={task.delivery && !done ? <Button variant="secondary" size="sm" onClick={() => setDelivering((v) => !v)}>{task.delivery.counted ? 'Registrar parcial' : 'Registrar sessão'}</Button> : null}>
+              <Section title="Entregas" count={task.deliveries.length} action={task.delivery && !done ? <Button variant="secondary" size="sm" onClick={() => setDelivering((v) => !v)}>{task.delivery.counted ? 'Registrar entrega' : 'Registrar sessão'}</Button> : null}>
                 {task.delivery?.volume ? (
                   <div className="grid gap-1.5">
                     <ProgressBar done={Math.min(task.delivery.delivered, task.delivery.volume)} total={task.delivery.volume} label="Entregue no ciclo" />
@@ -357,6 +365,7 @@ export function TaskPanel() {
                 ) : null}
                 {delivering && task.delivery ? (
                   <form
+                    id="registrar-entrega"
                     className="grid gap-2 rounded-inner bg-sunken p-3"
                     onSubmit={onForm((form) =>
                       run(async () => {
@@ -453,6 +462,11 @@ export function TaskPanel() {
                 </div>
               </Section>
             ) : null}
+
+            <section className="grid gap-2 border-t border-line-soft pt-5">
+              <h3 className="text-[13px] font-semibold">Descrição</h3>
+              <BlockEditor initial={task.description} onSave={(doc) => saveTaskDescription(task.id, doc)} placeholder="Descreva a tarefa. Digite @ para ligar a um cliente, página ou outra tarefa." />
+            </section>
 
             {task.mentionedIn.length ? (
               <Section title="Mencionada em" count={task.mentionedIn.length}>

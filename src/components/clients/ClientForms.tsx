@@ -17,11 +17,12 @@ import { onForm } from '@/components/form-submit';
 type Option = { id: number; name: string };
 export const field = 'h-10 w-full rounded-ctl bg-sunken px-3 text-[13.5px] outline-none ring-1 ring-line ring-inset focus:ring-accent-mark';
 
-export function Label({ text, children, className }: { text: string; children: ReactNode; className?: string }) {
+export function Label({ text, children, className, hint }: { text: string; children: ReactNode; className?: string; hint?: string }) {
   return (
     <label className={cx('grid content-start gap-2', className)}>
       <span className="text-[12.5px] text-fg-3">{text}</span>
       {children}
+      {hint ? <span className="text-[12px] leading-snug text-fg-4">{hint}</span> : null}
     </label>
   );
 }
@@ -75,7 +76,7 @@ function ContractFields({ value }: { value?: ContractValues }) {
     <>
       <Label text="Início"><input name="startOn" type="date" required defaultValue={value?.startOn ?? todayISO()} className={field} /></Label>
       <Label text="Fim"><input name="endOn" type="date" defaultValue={value?.endOn ?? ''} className={field} /></Label>
-      <Label text="Dia de cobrança"><input name="billingDay" type="number" min={1} max={28} placeholder="ex.: 10" defaultValue={value?.billingDay ?? ''} className={field} /></Label>
+      <Label text="Dia de cobrança" hint="Vence nesse dia dentro de cada mês de vigência, que conta da data de início."><input name="billingDay" type="number" min={1} max={28} placeholder="ex.: 10" defaultValue={value?.billingDay ?? ''} className={field} /></Label>
       <Label text="Fidelidade, em meses"><input name="loyaltyMonths" type="number" min={0} max={120} placeholder="sem fidelidade" defaultValue={value?.loyaltyMonths ?? ''} className={field} /></Label>
       <Label text="Reajuste">
         <select name="adjustIndex" defaultValue={value?.adjustIndex ?? ''} className={field}>

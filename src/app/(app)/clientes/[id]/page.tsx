@@ -143,6 +143,8 @@ export default async function ClientePage({ params, searchParams }: { params: Pr
           </div>
         </section>
 
+        <SetupCard id={id} detail={detail} />
+
         <nav aria-label="Seções do cliente" className="-mx-4 flex gap-1 overflow-x-auto px-4 md:mx-0 md:px-0">
           {TABS.map((t) => {
             const count = t.key === 'tarefas' ? summary.openTasks : t.key === 'entregas' ? detail.deliveries.length : t.key === 'servicos' ? detail.projects.filter((p) => p.contractItemId).length : t.key === 'historico' ? detail.interactions.length + detail.mentionedIn.length : null;
@@ -286,6 +288,19 @@ async function Overview({ id, summary, detail, me }: { id: number; summary: Acco
   const notes = detail.notes.find((p) => p.kind === 'nota') ?? null;
   const next = detail.interactions.filter((i) => new Date(i.at).getTime() > Date.now()).at(-1);
   const last = detail.interactions.find((i) => new Date(i.at).getTime() <= Date.now());
+  // A agenda também conta as reuniões e contatos que vêm da rotina, não só as conversas registradas.
+  const [meetings] = await Promise.all([
+    db.execute<{ title: string; due: string | null; done: string | null }>(sql`
+      (select t.title, t.due_on::text as due, null as done from tasks t join projects p on p.id = t.project_id join task_types y on y.id = t.type_id join statuses s on s.id = t.status_id
+        where p.account_id = ${id} and y.icon = 'reuniao' and s.category not in ('concluido', 'cancelado') and t.due_on is not null order by t.due_on limit 1)
+      union all
+      (select t.title, null, t.completed_at::text from tasks t join projects p on p.id = t.project_id join task_types y on y.id = t.type_id
+        where p.account_id = ${id} and y.icon in ('reuniao', 'conversas', 'pessoas') and t.completed_at is not null order by t.completed_at desc limit 1)`).then((r) => [...r]),
+  ]);
+  const nextTask = meetings.find((m) => m.due);
+  const lastTask = meetings.find((m) => m.done);
+  const useNextTask = nextTask && (!next || nextTask.due! < next.at.toISOString().slice(0, 10));
+  const useLastTask = lastTask && (!last || new Date(lastTask.done!) > new Date(last.at));
   const a = detail.account;
   const [lists, contactLists] = await Promise.all([listOptions(['cargo'], detail.contacts.map((c) => c.titleId ?? 0)), customLists('contato', detail.contacts.map((c) => c.id))]);
 
@@ -340,11 +355,13 @@ async function Overview({ id, summary, detail, me }: { id: number; summary: Acco
           <div className="grid gap-3 text-[13px]">
             <div>
               <p className="text-[12px] text-fg-3">Próxima</p>
-              {next ? <p className="font-medium">{next.title} <span className="font-normal text-fg-3">· {shortDate(String(next.at.toISOString()).slice(0, 10))}</span></p> : <p className="text-fg-4">Nada marcado</p>}
+              {useNextTask ? <p className="font-medium">{nextTask.title} <span className="font-normal text-fg-3">· {shortDate(nextTask.due!)}</span></p> : next ? <p className="font-medium">{next.title} <span className="font-normal text-fg-3">· {shortDate(String(next.at.toISOString()).slice(0, 10))}</span></p> : <p className="text-fg-4">Nada marcado</p>}
             </div>
             <div>
               <p className="text-[12px] text-fg-3">Última</p>
-              {last ? (
+              {useLastTask ? (
+                <p className="font-medium">{lastTask.title} <span className="font-normal text-fg-3">· {relativeTime(new Date(lastTask.done!))}</span></p>
+              ) : last ? (
                 <>
                   <p className="font-medium">{last.title} <span className="font-normal text-fg-3">· {relativeTime(last.at)}</span></p>
                   {last.nextStep ? <p className="mt-0.5 text-fg-2">Próximo passo: {last.nextStep}</p> : null}
@@ -358,13 +375,13 @@ async function Overview({ id, summary, detail, me }: { id: number; summary: Acco
 
         <Card title="Serviços" padded={false} actions={<Link href={`/clientes/${id}?aba=servicos`} className="text-[12.5px] text-fg-3 hover:text-fg">Rotinas</Link>}>
           <ul className="p-1.5">
-            {detail.projects.map((p) => (
+            {detail.projects.filter((p) => p.status === 'ativo').map((p) => (
               <li key={p.id}>
                 <Link href={`/projetos/${p.id}`} className="flex min-h-11 items-center gap-3 rounded-inner px-3 hover:bg-hover">
                   <Icon name="espaco" className="size-4 text-fg-3" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[13.5px] font-medium">{p.name}</span>
-                    <span className="block text-[12px] text-fg-3">{p.owner ?? 'Sem responsável'} · {p.open} abertas de {p.total}</span>
+                    <span className="block text-[12px] text-fg-3">{p.owner ?? 'Sem responsável'} · {p.total ? `${p.open} abertas de ${p.total}` : 'serviço sem rotina, as tarefas entram à mão'}</span>
                   </span>
                 </Link>
               </li>
@@ -650,5 +667,31 @@ async function IcpTab({ id, contacts }: { id: number; contacts: Array<{ id: numb
         </Card>
       ) : null}
     </div>
+  );
+}
+
+/** O que falta para o cliente rodar sozinho. Some quando tudo está preenchido. */
+function SetupCard({ id, detail }: { id: number; detail: AccountDetail }) {
+  const active = detail.contracts.filter((c) => c.status === 'ativo');
+  const steps = [
+    ...active.flatMap((c) => c.items.filter((i) => i.unit && !i.volume && !(i.endOn && i.endOn < i.startOn)).map((i) => ({ key: `v${i.id}`, label: `Definir quantas ${i.unit} o ${i.short} entrega por ciclo`, href: `/clientes/${id}?aba=servicos` }))),
+    ...active.filter((c) => !c.billingDay).map((c) => ({ key: `d${c.id}`, label: 'Definir o dia de cobrança do contrato', href: `/clientes/${id}?aba=servicos` })),
+    ...(detail.contacts.length ? [] : [{ key: 'p', label: 'Adicionar as pessoas do cliente (quem decide, quem aprova o ICP)', href: `/clientes/${id}` }]),
+  ];
+  if (!steps.length) return null;
+  return (
+    <section className="rounded-card bg-accent-soft px-5 py-4">
+      <h2 className="text-[13.5px] font-semibold">Para começar</h2>
+      <ul className="mt-2 grid gap-1.5 text-[13px]">
+        {steps.map((st) => (
+          <li key={st.key}>
+            <Link href={st.href} scroll={false} className="inline-flex items-center gap-2 hover:underline">
+              <span className="size-1.5 rounded-full bg-accent" />
+              {st.label}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

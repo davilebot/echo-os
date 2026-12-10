@@ -189,13 +189,15 @@ function groupByDue(rows: TaskRow[]) {
   const groups: Array<{ key: string; title: string; tone?: 'red'; rows: TaskRow[] }> = [
     { key: 'late', title: 'Atrasadas', tone: 'red', rows: [] },
     { key: 'today', title: 'Hoje', rows: [] },
+    { key: 'blocked', title: 'Bloqueadas', rows: [] },
     { key: 'week', title: 'Próximos 7 dias', rows: [] },
     { key: 'later', title: 'Depois', rows: [] },
     { key: 'none', title: 'Sem prazo', rows: [] },
     { key: 'done', title: 'Concluídas', rows: [] },
   ];
   for (const t of rows) {
-    const g = t.done ? 'done' : !t.due ? 'none' : t.due < today ? 'late' : t.due === today ? 'today' : t.due <= week ? 'week' : 'later';
+    // Como no Início: bloqueio espera alguém de fora, então não conta como atraso de quem faz.
+    const g = t.done ? 'done' : t.blocked ? 'blocked' : !t.due ? 'none' : t.due < today ? 'late' : t.due === today ? 'today' : t.due <= week ? 'week' : 'later';
     groups.find((x) => x.key === g)!.rows.push(t);
   }
   for (const g of groups) g.rows.sort((a, b) => (a.due ?? '9').localeCompare(b.due ?? '9') || b.priorityRank - a.priorityRank);

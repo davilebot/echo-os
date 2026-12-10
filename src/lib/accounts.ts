@@ -56,8 +56,9 @@ export type AccountSummary = {
  * risco = sinal de risco aberto ou último mês de vigência sem renovação automática;
  * atenção = tarefa do cliente atrasada, bloqueio aberto ou sinal de atenção.
  */
-/** Lembretes da rotina do gestor não contam como atraso do cliente: são acompanhamento interno. */
-const GESTOR = sql`exists (select 1 from template_steps ts join project_templates r on r.id = ts.template_id where ts.id = ${tasks.templateStepId} and r.audience = 'gestor')`;
+/** Não contam como atraso do cliente: lembretes do gestor (acompanhamento interno) e tarefas bloqueadas (esperam alguém). */
+const GESTOR = sql`(exists (select 1 from template_steps ts join project_templates r on r.id = ts.template_id where ts.id = ${tasks.templateStepId} and r.audience = 'gestor')
+  or exists (select 1 from task_blocks b where b.task_id = ${tasks.id} and b.resolved_at is null))`;
 
 export async function listAccounts(me: Me, only?: number[]): Promise<AccountSummary[]> {
   const ids = await visibleAccountIds(me);

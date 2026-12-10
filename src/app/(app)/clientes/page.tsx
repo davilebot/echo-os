@@ -89,7 +89,7 @@ export default async function ClientesPage({ searchParams }: { searchParams: Pro
                     <td className="px-5 py-3">
                       <Link href={`/clientes/${a.id}`} className="grid">
                         <b className="font-semibold whitespace-nowrap group-hover:underline">{a.name}</b>
-                        <span className="text-[12px] text-fg-3">{a.segment ?? ''}{a.city ? ` · ${a.city}` : ''}</span>
+                        <span className="text-[12px] text-fg-3">{[a.segment, a.city].filter(Boolean).join(' · ')}</span>
                       </Link>
                     </td>
                     <td className="px-3 py-3"><Badge tone={STATUS_TONE[a.status]} dot>{STATUS_LABEL[a.status]}</Badge></td>
@@ -97,7 +97,7 @@ export default async function ClientesPage({ searchParams }: { searchParams: Pro
                     <td className="px-3 py-3">{a.services.map((s) => s.name).join(', ')}</td>
                     <td className="px-3 py-3 whitespace-nowrap">{a.owner}</td>
                     {money$ ? <td className="px-3 py-3 text-right tabular-nums">{money(a.mrrCents)}</td> : null}
-                    <td className="px-3 py-3 text-right tabular-nums">{a.openTasks}{a.lateTasks ? <span className="text-bad"> · {a.lateTasks} atrasadas</span> : null}</td>
+                    <td className="px-3 py-3 text-right tabular-nums">{a.openTasks}{a.lateTasks ? <span className="text-bad"> · {a.lateTasks} {a.lateTasks === 1 ? 'atrasada' : 'atrasadas'}</span> : null}</td>
                     <td className="px-3 py-3 whitespace-nowrap tabular-nums">{shortDate(a.nextContractEnd)}</td>
                     <td className="px-5 py-3 whitespace-nowrap text-fg-2">{a.lastContactDays === null ? 'Nunca' : a.lastContactDays === 0 ? 'Hoje' : `Há ${a.lastContactDays} ${a.lastContactDays === 1 ? 'dia' : 'dias'}`}</td>
                   </tr>
