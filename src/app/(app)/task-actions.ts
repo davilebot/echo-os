@@ -221,8 +221,9 @@ export async function saveTaskDescription(taskId: number, doc: Doc): Promise<Res
 export async function answerDecision(taskId: number, answer: 'sim' | 'nao'): Promise<Result> {
   const me = await getMe();
   const task = await guard(me, taskId);
-  if (task.answer) return { ok: false, error: 'Esta decisão já foi respondida.' };
-  await db.update(tasks).set({ answer }).where(eq(tasks.id, taskId));
+  // Só quem grava a resposta primeiro segue; a segunda chamada simultânea para aqui.
+  const won = task.answer ? [] : await db.update(tasks).set({ answer }).where(and(eq(tasks.id, taskId), isNull(tasks.answer))).returning({ id: tasks.id });
+  if (!won.length) return { ok: false, error: 'Esta decisão já foi respondida.' };
   await audit(me, 'tarefa', taskId, 'resposta', null, answer === 'sim' ? 'Sim' : 'Não');
   return completeTask(taskId);
 }
@@ -258,7 +259,6 @@ export async function addCheck(taskId: number, text: string, required: boolean):
   return { ok: true };
 }
 
-/** Comentário com @Nome avisa a pessoa na Caixa de entrada. */
 /** Apaga um comentário próprio. */
 export async function deleteComment(commentId: number): Promise<Result> {
   const me = await getMe();
@@ -269,6 +269,7 @@ export async function deleteComment(commentId: number): Promise<Result> {
   return { ok: true };
 }
 
+/** Comentário com @Nome avisa a pessoa na Caixa de entrada. */
 export async function addComment(taskId: number, body: string): Promise<Result> {
   const me = await getMe();
   const task = await guard(me, taskId);
