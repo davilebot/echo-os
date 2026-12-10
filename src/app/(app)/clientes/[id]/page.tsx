@@ -26,7 +26,7 @@ import { ContactsCard, EditCompanyButton, InlineListValue } from '@/components/c
 import { customLists, listOptions, type ListOption } from '@/lib/list-options';
 import { canConfigure } from '@/lib/access';
 import { healthSignals, taxonomyValues } from '@/db/schema';
-import { AddService, OwnerSelect, VolumeInput } from './ServiceControls';
+import { AddService, EditItemButton, OwnerSelect, VolumeInput } from './ServiceControls';
 import { IcpActions, type IcpDraftView } from '@/components/clients/IcpForms';
 import { icpHistory, DIMENSIONS, type Criterion, type IcpVersion } from '@/lib/icp';
 
@@ -430,12 +430,14 @@ async function ServicesTab({ id, detail, money$, today, me }: { id: number; deta
   ]);
   const people = options.people;
   const items = detail.contracts.flatMap((c) => c.items.map((i) => ({ ...i, contract: c })));
-  const tracks = await Promise.all(detail.projects.filter((p) => p.contractItemId).map(async (p) => ({ project: p, tracks: await routineTracks(db, p.id) })));
+  // Serviço tirado do contrato (fim antes do início) some da ficha junto com a rotina dele.
+  const removed = new Set(items.filter((i) => i.endOn && i.endOn < i.startOn).map((i) => i.id));
+  const tracks = await Promise.all(detail.projects.filter((p) => p.contractItemId && !removed.has(p.contractItemId)).map(async (p) => ({ project: p, tracks: await routineTracks(db, p.id) })));
   return (
     <div className="grid gap-5">
       {detail.contracts.length ? null : <EmptyState icon="contrato" title="Sem contrato" description="Este cliente ainda não tem contrato. Ele nasce junto com o cliente, em Novo cliente." />}
       {detail.contracts.map((c) => {
-        const monthly = c.items.filter((i) => i.billing === 'mensal' && (!i.endOn || i.endOn >= today)).reduce((sum, i) => sum + i.amountCents, 0);
+        const monthly = c.items.filter((i) => i.billing === 'mensal' && (!i.endOn || (i.endOn >= today && i.endOn >= i.startOn))).reduce((sum, i) => sum + i.amountCents, 0);
         const canEdit = me.role === 'diretoria' || detail.account.ownerId === me.id;
         // Upsell só oferece o que o contrato ainda não tem.
         const addable = catalog.filter((sv) => !c.items.some((i) => i.service === sv.name && (!i.endOn || i.endOn >= today)));
@@ -456,12 +458,13 @@ async function ServicesTab({ id, detail, money$, today, me }: { id: number; deta
             <h3 className="mb-3 text-[13px] font-semibold">Serviços e valores</h3>
             {c.items.length ? (
               <ul className="grid gap-2 text-[13.5px]">
-                {c.items.map((i) => (
+                {c.items.filter((i) => !i.endOn || i.endOn >= i.startOn).map((i) => (
                   <li key={i.id} className="flex flex-wrap items-baseline gap-x-4 gap-y-1 rounded-inner bg-sunken px-4 py-3">
                     <b className="min-w-0 flex-1 font-medium">{i.service}</b>
                     <span className="text-fg-3">desde {shortDate(i.startOn)}{i.endOn ? ` até ${shortDate(i.endOn)}` : ''}</span>
                     {money$ ? <span className="tabular-nums">{money(i.amountCents)} <span className="text-fg-3">{BILLING_LABEL[i.billing]}</span></span> : null}
                     {i.unit ? <VolumeInput itemId={i.id} volume={i.volume} unit={i.unit} /> : null}
+                    {canEdit && money$ && c.status === 'ativo' ? <EditItemButton itemId={i.id} service={i.service} amountCents={i.amountCents} startOn={i.startOn} endOn={i.endOn} /> : null}
                   </li>
                 ))}
               </ul>

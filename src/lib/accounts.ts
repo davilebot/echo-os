@@ -129,7 +129,7 @@ export async function listAccounts(me: Me, only?: number[]): Promise<AccountSumm
 
   return rows.map((row) => {
     const own = items.filter((item) => item.accountId === row.id);
-    const active = own.filter((item) => item.contractStatus === 'ativo' && (!item.itemEnd || item.itemEnd >= today));
+    const active = own.filter((item) => item.contractStatus === 'ativo' && item.phase !== 'encerrado' && (!item.itemEnd || item.itemEnd >= today));
     const mrrCents = active.filter((item) => item.billing === 'mensal').reduce((sum, item) => sum + item.amount, 0);
     const stats = taskStats.find((stat) => stat.accountId === row.id);
     const causes: HealthCause[] = [];
