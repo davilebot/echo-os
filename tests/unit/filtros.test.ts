@@ -2,9 +2,10 @@ import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 
 import { db } from '@/db';
-import { memberships, people } from '@/db/schema';
-import { filterablePeople } from '@/lib/access';
+import { memberships, people, permissions, roles } from '@/db/schema';
+import { canSeeAccount, filterablePeople } from '@/lib/access';
 import { CARLA, DAVI, LUIZ, actAs } from '../support/actor';
+import { newClient } from '../support/factory';
 
 describe('por quem dá para filtrar', () => {
   it('a diretoria filtra por qualquer pessoa ativa', async () => {
@@ -24,5 +25,22 @@ describe('por quem dá para filtrar', () => {
 
     await db.update(memberships).set({ endOn: '2020-01-01' }).where(eq(memberships.supervisorId, luiz.id));
     expect((await filterablePeople(luiz)).map((p) => p.id)).toEqual([luiz.id]);
+  });
+});
+
+describe('alcance configurável do gestor', () => {
+  it('o gestor vê o cliente de quem se reporta a ele, e deixa de ver se o alcance for só os seus', async () => {
+    await actAs(DAVI);
+    const { accountId } = await newClient({ ownerEmail: CARLA, services: [{ shortName: 'Treinamento', cents: 1_500_00 }] });
+    const luiz = await actAs(LUIZ);
+    expect(await canSeeAccount(luiz, accountId)).toBe(false);
+
+    const [carla] = await db.select().from(people).where(eq(people.email, CARLA));
+    await db.update(memberships).set({ supervisorId: luiz.id }).where(eq(memberships.personId, carla.id));
+    expect(await canSeeAccount(luiz, accountId)).toBe(true);
+
+    const [gestor] = await db.select().from(roles).where(eq(roles.key, 'gestor'));
+    await db.update(permissions).set({ scope: 'proprio' }).where(eq(permissions.roleId, gestor.id));
+    expect(await canSeeAccount(luiz, accountId)).toBe(false);
   });
 });
