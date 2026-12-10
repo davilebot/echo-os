@@ -4,13 +4,14 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState, useTransition, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
-import { createClient, deleteInteraction, logInteraction, updateInteraction, raiseSignal, renewContract, resolveSignal, updateContract, type ContractInput, type ContractItemInput } from '@/app/(app)/account-actions';
+import { createClient, deleteInteraction, searchAutentique, logInteraction, updateInteraction, raiseSignal, renewContract, resolveSignal, updateContract, type ContractInput, type ContractItemInput } from '@/app/(app)/account-actions';
 import { cx } from '@/components/cx';
 import { Icon } from '@/components/icons';
 import { useToast } from '@/components/toast';
 import { Button } from '@/components/ui';
 import type { Billing } from '@/db/schema';
-import { money, todayISO } from '@/lib/format';
+import { money, shortDate, todayISO } from '@/lib/format';
+import type { AutentiqueDoc } from '@/lib/autentique';
 import { parseMoney } from '@/lib/parse-money';
 import { onForm } from '@/components/form-submit';
 
@@ -88,11 +89,79 @@ function ContractFields({ value }: { value?: ContractValues }) {
         </select>
       </Label>
       <Label text="Mês do reajuste"><input name="adjustMonth" type="number" min={1} max={12} placeholder="1 a 12" defaultValue={value?.adjustMonth ?? ''} className={field} /></Label>
-      <Label text="Link do contrato assinado" className="sm:col-span-2"><input name="documentUrl" type="url" placeholder="https://" defaultValue={value?.documentUrl ?? ''} className={field} /></Label>
+      {/* Fora de <label>: o painel de busca tem botões próprios. */}
+      <div className="grid content-start gap-2 sm:col-span-2">
+        <span className="text-[12.5px] text-fg-3">Link do contrato assinado</span>
+        <SignedContractField defaultValue={value?.documentUrl ?? ''} />
+      </div>
       <label className="flex items-center gap-2.5 text-[13.5px] sm:col-span-2">
         <input name="autoRenew" type="checkbox" defaultChecked={value?.autoRenew} className="size-4 accent-[var(--pri)]" /> Renova sozinho no fim
       </label>
     </>
+  );
+}
+
+/** Link do contrato: colado à mão ou escolhido entre os documentos do Autentique. */
+function SignedContractField({ defaultValue }: { defaultValue: string }) {
+  const [url, setUrl] = useState(defaultValue);
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState('');
+  const [docs, setDocs] = useState<AutentiqueDoc[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, start] = useTransition();
+  const search = (q: string) =>
+    start(async () => {
+      const r = await searchAutentique(q);
+      setError(r.ok ? null : r.error);
+      setDocs(r.ok ? r.docs : null);
+    });
+  return (
+    <div className="grid gap-2">
+      <div className="flex gap-2">
+        <input name="documentUrl" type="url" aria-label="Link do contrato assinado" placeholder="https://" value={url} onChange={(e) => setUrl(e.target.value)} className={field} />
+        <Button variant="secondary" size="sm" className="h-10 shrink-0" onClick={() => { setOpen(!open); if (!open && !docs) search(''); }} aria-expanded={open}>
+          Buscar no Autentique
+        </Button>
+      </div>
+      {open ? (
+        <div className="grid gap-2 rounded-inner bg-sunken p-2">
+          <input
+            type="search"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); search(text); } }}
+            placeholder="Nome do cliente ou do documento, Enter para buscar"
+            aria-label="Buscar documento no Autentique"
+            className={field}
+          />
+          {busy ? <p className="px-1 text-[12.5px] text-fg-3">Buscando…</p> : null}
+          {error ? <p role="alert" className="px-1 text-[12.5px] text-bad">{error}</p> : null}
+          {docs && !busy ? (
+            docs.length ? (
+              <ul className="grid max-h-64 gap-1 overflow-y-auto">
+                {docs.map((d) => (
+                  <li key={d.id}>
+                    <button
+                      type="button"
+                      onClick={() => { setUrl(`${window.location.origin}/api/autentique/${d.id}`); setOpen(false); }}
+                      className="grid w-full gap-0.5 rounded-inner px-3 py-2 text-left hover:bg-hover"
+                    >
+                      <span className="text-[13.5px]">{d.name}</span>
+                      <span className="text-[12px] text-fg-3">
+                        {d.signedOn ? `Assinado em ${shortDate(d.signedOn)}` : 'Falta assinatura'}
+                        {d.signers.length ? ` · ${d.signers.join(', ')}` : ''}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="px-1 text-[12.5px] text-fg-3">Nenhum documento encontrado.</p>
+            )
+          ) : null}
+        </div>
+      ) : null}
+    </div>
   );
 }
 

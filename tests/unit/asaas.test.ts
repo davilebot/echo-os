@@ -3,6 +3,7 @@ import { and, eq } from 'drizzle-orm';
 
 import { db } from '@/db';
 import * as s from '@/db/schema';
+import { linkAsaasNow, saveEntry } from '@/app/(app)/financeiro/actions';
 import { syncAsaas, type AsaasPayment } from '@/lib/asaas';
 import { ensureGenerated, listEntries, monthKey } from '@/lib/finance';
 import { addDays, todayISO } from '@/lib/format';
@@ -43,7 +44,7 @@ describe('sincronização com o Asaas', () => {
     ];
 
     const first = await syncAsaas(davi.id);
-    expect(first).toEqual({ linked: 1, payments: 2, unlinked: ['Cliente só do Asaas'] });
+    expect(first).toEqual({ linked: 1, payments: 2, unlinked: [{ id: 'cus_x', name: 'Cliente só do Asaas' }] });
 
     const paid = await byExternal('pay_pago');
     expect(paid).toMatchObject({ kind: 'receita', amountCents: 1000_00, accountId: horizonte });
@@ -83,6 +84,30 @@ describe('sincronização com o Asaas', () => {
     expect(fee.canceledAt).not.toBeNull();
     expect(await liveSettlements(fee.id)).toHaveLength(0);
     expect((await byExternal('pay_2')).cancelReason).toBe('Removida no Asaas');
+  });
+
+  it('cliente sem CNPJ correspondente é ligado à mão e já traz as cobranças', async () => {
+    await actAs(DAVI);
+    const aurora = await accountIdByName('Aurora Comercial');
+    customers = [{ id: 'cus_pf', name: 'Aurora (pessoa física)', cpfCnpj: '11122233344' }];
+    payments = [{ id: 'pay_pf', customer: 'cus_pf', value: 200, status: 'PENDING', dueDate: today }];
+    const r = await linkAsaasNow('cus_pf', aurora);
+    expect(r).toMatchObject({ ok: true, payments: 1, unlinked: [] });
+    expect((await byExternal('pay_pf')).accountId).toBe(aurora);
+    expect(await linkAsaasNow('cus_pf', await accountIdByName('Horizonte Estúdio'))).toMatchObject({ ok: false });
+  });
+
+  it('edição manual de receita do Asaas nos campos sincronizados é recusada; categoria pode', async () => {
+    const davi = await actAs(DAVI);
+    customers = [{ id: 'cus_h', name: 'Horizonte Estúdio', cpfCnpj: '12345678000190' }];
+    payments = [{ id: 'pay_ed', customer: 'cus_h', value: 300, status: 'PENDING', dueDate: today }];
+    await syncAsaas(davi.id);
+    const e = await byExternal('pay_ed');
+    const base = { id: String(e.id), kind: 'receita', title: e.title, dueOn: e.dueOn, accrualMonth: e.accrualMonth.slice(0, 7), categoryId: String(e.categoryId), accountId: String(e.accountId), amount: '300,00', note: 'conferido' };
+    const f = (d: Record<string, string>) => { const x = new FormData(); for (const [k, v] of Object.entries(d)) x.set(k, v); return x; };
+    expect(await saveEntry(null, f({ ...base, amount: '350,00' }))).toMatchObject({ ok: false });
+    expect(await saveEntry(null, f(base))).toMatchObject({ ok: true });
+    expect((await byExternal('pay_ed')).note).toBe('conferido');
   });
 
   it('sem chave configurada, avisa em vez de quebrar', async () => {

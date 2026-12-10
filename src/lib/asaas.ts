@@ -108,7 +108,7 @@ async function applySpec(s: Spec, actorId: number) {
   });
 }
 
-export type AsaasSyncResult = { linked: number; payments: number; unlinked: string[] };
+export type AsaasSyncResult = { linked: number; payments: number; unlinked: Array<{ id: string; name: string }> };
 
 export async function syncAsaas(actorId: number): Promise<AsaasSyncResult> {
   const [customers, payments] = await Promise.all([listAll('/customers', Customer), listAll('/payments', Payment)]);
@@ -137,7 +137,7 @@ export async function syncAsaas(actorId: number): Promise<AsaasSyncResult> {
       .where(isNotNull(accounts.asaasCustomerId))).map((r) => [r.asaasId!, r]),
   );
   const withPayments = new Set(payments.map((p) => p.customer));
-  const unlinked = customers.filter((c) => withPayments.has(c.id) && !link.has(c.id)).map((c) => c.name);
+  const unlinked = customers.filter((c) => withPayments.has(c.id) && !link.has(c.id)).map((c) => ({ id: c.id, name: c.name }));
 
   // 2. Cada cobrança de cliente ligado vira receita; a taxa do Asaas vira despesa.
   const revenue = await revenueCategory();
@@ -179,14 +179,20 @@ export async function syncAsaas(actorId: number): Promise<AsaasSyncResult> {
       ));
   }
 
-  // 4. No mês em que o Asaas já cobrou o cliente, a cobrança real substitui a prevista pelo contrato.
+  // 4. No mês de vencimento em que o Asaas já cobrou o cliente, a cobrança real substitui a prevista pelo contrato.
   // shortcut: vale por cliente e mês; um item cobrado fora do Asaas no mesmo mês precisa ser lançado à mão.
   await db.execute(sql`
     update ledger_entries e set canceled_at = now(), canceled_by_id = ${actorId}, cancel_reason = 'Substituída pela cobrança do Asaas'
     where e.origin = 'contrato' and e.canceled_at is null
       and not exists (select 1 from settlements s where s.entry_id = e.id and s.reversed_at is null)
       and exists (select 1 from ledger_entries a where a.origin = 'asaas' and a.kind = 'receita' and a.canceled_at is null
-        and a.account_id = e.account_id and a.accrual_month = e.accrual_month)`);
+        and a.account_id = e.account_id and date_trunc('month', a.due_on) = date_trunc('month', e.due_on))`);
 
   return { linked, payments: count, unlinked };
+}
+
+/** Liga à mão um cliente do Asaas que não bateu pelo CNPJ. */
+export async function linkAsaasCustomer(asaasId: string, accountId: number): Promise<boolean> {
+  const done = await db.update(accounts).set({ asaasCustomerId: asaasId }).where(and(eq(accounts.id, accountId), isNull(accounts.asaasCustomerId), sql`not exists (select 1 from accounts x where x.asaas_customer_id = ${asaasId})`)).returning({ id: accounts.id });
+  return done.length > 0;
 }

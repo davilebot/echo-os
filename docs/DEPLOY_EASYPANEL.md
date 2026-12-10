@@ -66,15 +66,19 @@ ADMIN_PASSWORD=uma senha provisória com 10 caracteres ou mais
 
 Ligue **Auto Deploy** no serviço do app. A cada merge na `main`, o Easypanel monta de novo e sobe. As mudanças de banco entram sozinhas, sem apagar dados.
 
-## Asaas (opcional)
+## Asaas e Autentique (opcional)
 
-Para puxar cobranças e pagamentos reais, crie uma chave de API no Asaas (Integrações, Chaves de API) e adicione em **Environment**:
+As duas integrações só leem; nada é criado no Asaas nem no Autentique. Em **Environment**, adicione:
 
 ```
-ASAAS_API_KEY=a chave do Asaas
+ASAAS_API_KEY=a chave do Asaas (Integrações, Chaves de API)
+AUTENTIQUE_TOKEN=a chave do Autentique (Configurações, API)
 ```
 
-Depois do deploy aparece o botão **Sincronizar com o Asaas** em Financeiro, Receber. O EchoOS só lê do Asaas. Cliente do Asaas é ligado ao do EchoOS pelo CNPJ; quem não bater aparece listado embaixo do botão. Para testar no sandbox, use também `ASAAS_API_URL=https://api-sandbox.asaas.com/v3`.
+Depois do deploy, que aplica a migração `0007_asaas.sql` sozinho:
+
+* **Asaas:** Financeiro, Receber, botão **Sincronizar com o Asaas**. Cliente do Asaas é ligado ao do EchoOS pelo CNPJ; quem não bater aparece embaixo do botão para ligar à mão uma vez. A taxa do Asaas cai na categoria "Taxas de cobrança"; se ela não existir, a taxa não é lançada. Para testar no sandbox, use também `ASAAS_API_URL=https://api-sandbox.asaas.com/v3`.
+* **Autentique:** no contrato do cliente (novo ou editar), botão **Buscar no Autentique** ao lado do link do contrato. O link salvo abre o PDF assinado direto do Autentique, só para quem está logado no EchoOS.
 
 ## Bom saber
 

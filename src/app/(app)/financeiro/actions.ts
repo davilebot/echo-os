@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { db } from '@/db';
 import { auditLog, costCenters, finAccounts, finCategories, finRecurrences, finTransfers, ledgerEntries, organizations, settlements } from '@/db/schema';
 import { todayISO } from '@/lib/format';
-import { syncAsaas, type AsaasSyncResult } from '@/lib/asaas';
+import { linkAsaasCustomer, syncAsaas, type AsaasSyncResult } from '@/lib/asaas';
 import { canUseFinance, listEntries } from '@/lib/finance';
 import { getMe, type Me } from '@/lib/session';
 
@@ -102,6 +102,10 @@ export async function saveEntry(_: Result | null, form: FormData): Promise<Resul
       const [before] = await listEntries({ ids: [d.id] });
       if (!before) return { ok: false, error: 'Lançamento não encontrado.' };
       if (before.status === 'cancelado') return { ok: false, error: 'Lançamento cancelado não se edita. Restaure antes.' };
+      // A sincronização reescreve estes campos; editar aqui seria perdido sem aviso.
+      if (before.origin === 'asaas' && (before.title !== d.title || before.amountCents !== amountCents || before.dueOn !== d.dueOn || before.accrualMonth !== `${d.accrualMonth}-01` || before.kind !== d.kind || before.accountId !== d.accountId)) {
+        return { ok: false, error: 'Este lançamento vem do Asaas. Mude descrição, valor, vencimento ou cliente lá no Asaas; aqui dá para ajustar categoria, centro de custo e observação.' };
+      }
       if (amountCents < before.paidCents) return { ok: false, error: 'O valor não pode ficar menor que o já pago. Estorne uma baixa antes.' };
       if (before.kind !== d.kind && before.paidCents > 0) return { ok: false, error: 'Lançamento com baixa não muda de tipo.' };
       await db.update(ledgerEntries).set(values).where(eq(ledgerEntries.id, d.id));
@@ -436,4 +440,16 @@ export async function syncAsaasNow(): Promise<({ ok: true } & AsaasSyncResult) |
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : 'Não foi possível sincronizar com o Asaas.' };
   }
+}
+
+/** Liga o cliente do Asaas à conta escolhida e já puxa as cobranças dele. */
+export async function linkAsaasNow(asaasId: string, accountId: number): Promise<({ ok: true } & AsaasSyncResult) | { ok: false; error: string }> {
+  try {
+    await finMe();
+    if (!/^cus_\w+$/.test(asaasId) || !Number.isInteger(accountId) || accountId <= 0) return { ok: false, error: 'Escolha o cliente.' };
+    if (!(await linkAsaasCustomer(asaasId, accountId))) return { ok: false, error: 'Este cliente já está ligado a outro cadastro do Asaas.' };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : 'Não foi possível ligar o cliente.' };
+  }
+  return syncAsaasNow();
 }

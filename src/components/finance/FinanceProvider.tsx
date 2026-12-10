@@ -185,6 +185,11 @@ function EntrySheet({ entry, initialKind, onClose }: { entry?: EntryRow; initial
     <Sheet open onClose={onClose} title={title} description={entry ? `${entry.kind === 'receita' ? 'Receita' : 'Despesa'} · ${originText(entry.origin)}` : undefined}>
       {entry ? <EntryStatusStrip entry={entry} /> : null}
       {entry ? <EntryMoney entry={entry} onDone={onClose} /> : null}
+      {entry?.origin === 'asaas' ? (
+        <p role="note" className="rounded-inner bg-sunken px-3 py-2 text-[12.5px] text-fg-3">
+          Veio do Asaas e é atualizado a cada sincronização. Descrição, valor, vencimento e cliente mudam lá no Asaas; aqui só categoria, centro de custo e observação.
+        </p>
+      ) : null}
       <form onSubmit={onForm(action)} className="grid gap-4">
         {entry ? <input type="hidden" name="id" value={entry.id} /> : null}
         <input type="hidden" name="kind" value={kind} />
