@@ -116,11 +116,15 @@ export async function listAccounts(me: Me, only?: number[]): Promise<AccountSumm
       .from(healthSignals)
       .innerJoin(taxonomyValues, eq(taxonomyValues.id, healthSignals.reasonId))
       .where(and(inArray(healthSignals.accountId, accountIds), isNull(healthSignals.resolvedAt))),
-    db
-      .select({ accountId: interactions.accountId, last: sql<string>`max(${interactions.at})` })
-      .from(interactions)
-      .where(and(inArray(interactions.accountId, accountIds), sql`${interactions.at} <= now()`))
-      .groupBy(interactions.accountId),
+    // Conversa registrada ou tarefa de contato concluída (reunião, contato, sessão): as duas contam.
+    // shortcut: o tipo é reconhecido pelo ícone; se surgir um tipo novo de contato, vale um campo próprio no tipo.
+    db.execute<{ accountId: number; last: string }>(sql`
+      select account_id as "accountId", max(at)::text as last from (
+        select account_id, at from interactions where at <= now()
+        union all
+        select p.account_id, t.completed_at from tasks t join projects p on p.id = t.project_id join task_types y on y.id = t.type_id
+        where t.completed_at is not null and y.icon in ('reuniao', 'conversas', 'pessoas')
+      ) c where account_id in (${sql.join(accountIds.map((id) => sql`${id}`), sql`, `)}) group by account_id`).then((r) => [...r]),
   ]);
 
   return rows.map((row) => {

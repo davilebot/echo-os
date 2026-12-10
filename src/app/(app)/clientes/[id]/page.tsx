@@ -21,7 +21,7 @@ import { db } from '@/db';
 import { people as peopleTable, services as servicesTable } from '@/db/schema';
 import { routineTracks } from '@/lib/routine-engine';
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
-import { ClientActions, EditContractButton } from '@/components/clients/ClientForms';
+import { ClientActions, EditContractButton, RenewContractButton } from '@/components/clients/ClientForms';
 import { ContactsCard, EditCompanyButton, InlineListValue } from '@/components/clients/CompanyForms';
 import { customLists, listOptions, type ListOption } from '@/lib/list-options';
 import { canConfigure } from '@/lib/access';
@@ -62,6 +62,8 @@ function Prop({ icon, label, children }: { icon: IconName; label: string; childr
     </div>
   );
 }
+
+const CHANGE_LABEL: Record<string, string> = { reajuste: 'Reajuste', desconto: 'Desconto', aditivo: 'Aditivo', pausa: 'Pausa', retomada: 'Retomada', renovacao: 'Renovação', encerramento: 'Encerramento' };
 
 export default async function ClientePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ aba?: string }> }) {
   const [{ id: raw }, { aba }] = await Promise.all([params, searchParams]);
@@ -441,7 +443,7 @@ async function ServicesTab({ id, detail, money$, today, me }: { id: number; deta
           <Card
             key={c.id}
             title={<span className="flex items-center gap-3">Contrato<Badge tone={c.status === 'ativo' ? 'green' : c.status === 'pausado' ? 'amber' : 'gray'} dot>{c.status === 'ativo' ? 'Ativo' : c.status === 'pausado' ? 'Pausado' : c.status === 'encerrado' ? 'Encerrado' : 'Rascunho'}</Badge></span>}
-            actions={canEdit ? <EditContractButton contractId={c.id} status={c.status} value={{ startOn: c.startOn, endOn: c.endOn, autoRenew: c.autoRenew, billingDay: c.billingDay, loyaltyMonths: c.loyaltyMonths, adjustIndex: c.adjustIndex, adjustMonth: c.adjustMonth, documentUrl: c.documentUrl }} /> : null}
+            actions={canEdit ? <div className="flex gap-2">{c.endOn && c.status === 'ativo' && daysBetween(today, c.endOn) <= 60 ? <RenewContractButton contractId={c.id} endOn={c.endOn} /> : null}<EditContractButton contractId={c.id} status={c.status} value={{ startOn: c.startOn, endOn: c.endOn, autoRenew: c.autoRenew, billingDay: c.billingDay, loyaltyMonths: c.loyaltyMonths, adjustIndex: c.adjustIndex, adjustMonth: c.adjustMonth, documentUrl: c.documentUrl }} /></div> : null}
             footer={
               money$ && c.status === 'ativo' ? (
                 <span>
@@ -494,7 +496,7 @@ async function ServicesTab({ id, detail, money$, today, me }: { id: number; deta
                   {c.changes.map((ch) => (
                     <li key={ch.id} className="flex flex-wrap gap-3">
                       <span className="w-20 text-fg-3 tabular-nums">{shortDate(ch.on)}</span>
-                      <b className="font-medium capitalize">{ch.kind}</b>
+                      <b className="font-medium">{CHANGE_LABEL[ch.kind] ?? ch.kind}</b>
                       {money$ && ch.before !== null ? <span className="tabular-nums">{money(ch.before)} para {money(ch.after)}</span> : null}
                       {ch.note ? <span className="text-fg-3">{ch.note}</span> : null}
                     </li>

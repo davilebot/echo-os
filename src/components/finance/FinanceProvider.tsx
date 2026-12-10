@@ -354,7 +354,7 @@ function EntryMoney({ entry, onDone }: { entry: EntryRow; onDone: () => void }) 
             <Field label="Conta" htmlFor="pay-account">
               <FinAccountSelect id="pay-account" value={entry.finAccountId} />
             </Field>
-            <Button type="submit" variant="secondary" disabled={paying} className="h-9.5">
+            <Button type="submit" disabled={paying} className="h-9.5">
               {entry.kind === 'receita' ? 'Recebido' : 'Pago'}
             </Button>
           </div>

@@ -135,3 +135,26 @@ export async function updateContract(contractId: number, input: ContractInput & 
   revalidatePath('/', 'layout');
   return { ok: true };
 }
+
+/**
+ * Renova o contrato por mais N meses a partir do fim atual. Fica no histórico
+ * do contrato como renovação; as cobranças dos meses novos nascem sozinhas.
+ */
+export async function renewContract(contractId: number, input: { months: number; note: string }): Promise<Result> {
+  const me = await getMe();
+  const [contract] = await db.select().from(contracts).where(eq(contracts.id, contractId));
+  if (!contract) return { ok: false, error: 'Contrato não encontrado.' };
+  const [account] = await db.select({ ownerId: accounts.ownerId }).from(accounts).where(eq(accounts.id, contract.accountId));
+  if (me.role !== 'diretoria' && account?.ownerId !== me.id) return { ok: false, error: 'Só a diretoria ou o dono da conta mexe no contrato.' };
+  if (!contract.endOn) return { ok: false, error: 'Este contrato não tem data de fim: não há o que renovar.' };
+  if (!Number.isInteger(input.months) || input.months < 1 || input.months > 60) return { ok: false, error: 'Renove por 1 a 60 meses.' };
+  const [y, m, d] = contract.endOn.split('-').map(Number);
+  const last = new Date(Date.UTC(y, m - 1 + input.months + 1, 0)).getUTCDate();
+  const endOn = new Date(Date.UTC(y, m - 1 + input.months, Math.min(d, last))).toISOString().slice(0, 10);
+  await db.update(contracts).set({ endOn, status: 'ativo', closedOn: null }).where(eq(contracts.id, contractId));
+  await db.insert(contractChanges).values({ contractId, kind: 'renovacao', effectiveOn: contract.endOn, note: input.note.trim() || `Renovado por ${input.months} meses, até ${endOn.split('-').reverse().join('/')}.`, authorId: me.id });
+  await syncContractCharges(me.id);
+  await db.insert(auditLog).values({ entityType: 'contrato', entityId: contractId, field: 'renovado', before: contract.endOn as never, after: endOn as never, actorId: me.id });
+  revalidatePath('/', 'layout');
+  return { ok: true };
+}

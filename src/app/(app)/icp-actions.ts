@@ -8,6 +8,7 @@ import { accountContacts, auditLog, icpCriteria, icpExamples, icpVersions, organ
 import { canSeeAccount } from '@/lib/access';
 import { DIMENSIONS, OPERATORS, type Dimension, type Operator } from '@/lib/icp';
 import { getMe } from '@/lib/session';
+import { answerDecision } from './task-actions';
 import { findValue, sameText } from '@/lib/lists';
 
 const DIMENSION_NAME: Record<Dimension, string> = { segmento: 'Segmento', regiao: 'Região', porte: 'Porte', cargo: 'Cargo', area: 'Área', senioridade: 'Senioridade' };
@@ -156,6 +157,13 @@ export async function approveIcp(versionId: number, input: { contactId: number; 
     return true;
   });
   if (!approved) return { ok: false, error: 'Esta versão já foi aprovada.' };
+  // A pergunta da rotina "O cliente aprovou o ICP?" se responde sozinha: a aprovação acabou de ser registrada.
+  // shortcut: a decisão é achada pelo título; se o passo for renomeado sem "aprov" e "ICP", volta a ser manual.
+  const asks = await db.execute<{ id: number }>(sql`
+    select t.id from tasks t join projects p on p.id = t.project_id join statuses st on st.id = t.status_id join template_steps ts on ts.id = t.template_step_id
+    where p.account_id = ${v.accountId} and ts.kind = 'decisao' and t.answer is null and st.category not in ('concluido', 'cancelado')
+      and t.title ilike '%aprov%' and t.title ilike '%ICP%'`);
+  for (const ask of asks) await answerDecision(ask.id, 'sim');
   revalidatePath(`/clientes/${v.accountId}`);
   return { ok: true };
 }

@@ -6,10 +6,17 @@ export function todayISO(): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date());
 }
 
-/** Prazo de rotina que cai no fim de semana vai para a segunda seguinte. */
+// Feriados nacionais de data fixa. shortcut: Carnaval, Sexta-feira Santa e Corpus Christi mudam de data e ficam de fora.
+const HOLIDAYS = new Set(['01-01', '04-21', '05-01', '09-07', '10-12', '11-02', '11-15', '11-20', '12-25']);
+
+/** Prazo de rotina que cai em fim de semana ou feriado nacional vai para o próximo dia útil. */
 export function workday(iso: string): string {
-  const dow = new Date(`${iso}T12:00:00Z`).getUTCDay();
-  return dow === 6 ? addDays(iso, 2) : dow === 0 ? addDays(iso, 1) : iso;
+  let day = iso;
+  for (;;) {
+    const dow = new Date(`${day}T12:00:00Z`).getUTCDay();
+    if (dow !== 0 && dow !== 6 && !HOLIDAYS.has(day.slice(5))) return day;
+    day = addDays(day, 1);
+  }
 }
 
 export function daysBetween(fromISO: string, toISO: string): number {

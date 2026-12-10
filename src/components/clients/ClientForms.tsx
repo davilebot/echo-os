@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState, useTransition, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
-import { createClient, logInteraction, raiseSignal, resolveSignal, updateContract, type ContractInput, type ContractItemInput } from '@/app/(app)/account-actions';
+import { createClient, logInteraction, raiseSignal, renewContract, resolveSignal, updateContract, type ContractInput, type ContractItemInput } from '@/app/(app)/account-actions';
 import { cx } from '@/components/cx';
 import { Icon } from '@/components/icons';
 import { useToast } from '@/components/toast';
@@ -333,3 +333,44 @@ export function EditContractButton({ contractId, status, value }: { contractId: 
   );
 }
 
+
+/** Renovar sem abrir o contrato inteiro: escolhe por quanto tempo e pronto. */
+export function RenewContractButton({ contractId, endOn }: { contractId: number; endOn: string }) {
+  const [open, setOpen] = useState(false);
+  const [pending, start] = useTransition();
+  const toast = useToast();
+  const router = useRouter();
+  return (
+    <>
+      <Button size="sm" onClick={() => setOpen(true)}>Renovar</Button>
+      {open ? (
+        <Sheet title="Renovar contrato" onClose={() => setOpen(false)}>
+          <form
+            className="grid gap-5"
+            onSubmit={onForm((form) =>
+              start(async () => {
+                const r = await renewContract(contractId, { months: Number(form.get('months')), note: String(form.get('note') ?? '') });
+                if (!r.ok) return toast(r.error);
+                toast('Contrato renovado.');
+                setOpen(false);
+                router.refresh();
+              })
+            )}
+          >
+            <p className="text-[13px] text-fg-2">Hoje termina em {endOn.split('-').reverse().join('/')}. A renovação conta a partir daí.</p>
+            <Label text="Renovar por">
+              <select name="months" defaultValue="12" className={field}>
+                {[3, 6, 12, 24].map((m) => <option key={m} value={m}>{m} meses</option>)}
+              </select>
+            </Label>
+            <Label text="Observação"><input name="note" placeholder="Opcional: o que foi combinado" className={field} /></Label>
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setOpen(false)}>Cancelar</Button>
+              <Button type="submit" disabled={pending}>{pending ? 'Renovando…' : 'Renovar'}</Button>
+            </div>
+          </form>
+        </Sheet>
+      ) : null}
+    </>
+  );
+}
