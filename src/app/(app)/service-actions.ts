@@ -234,6 +234,8 @@ export async function updateContractItem(itemId: number, input: { amountCents: n
   const endOn = input.endOn || null;
   if (endOn !== item.endOn) {
     await db.update(contractItems).set({ endOn, ...(endOn && (endOn <= todayISO() || endOn < item.startOn) ? { phase: 'encerrado' as const } : {}) }).where(eq(contractItems.id, itemId));
+    // Serviço que já acabou (ou foi tirado) não conta mais como serviço ativo de ninguém.
+    if (endOn && (endOn <= todayISO() || endOn < item.startOn)) await db.update(projects).set({ status: endOn < item.startOn ? 'arquivado' : 'concluido' }).where(eq(projects.contractItemId, itemId));
     if (endOn) {
       await db.insert(contractChanges).values({ contractId: item.contractId, itemId, kind: 'encerramento', effectiveOn: endOn, note: input.note.trim() || null, authorId: me.id });
       const [cancel] = await db.select({ id: statuses.id }).from(statuses).where(eq(statuses.category, 'cancelado')).limit(1);

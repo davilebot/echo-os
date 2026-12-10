@@ -16,9 +16,10 @@ export const metadata = { title: 'Contratos' };
 const STATUS = { ativo: { label: 'Ativo', tone: 'green' }, pausado: { label: 'Pausado', tone: 'amber' }, encerrado: { label: 'Encerrado', tone: 'gray' }, rascunho: { label: 'Rascunho', tone: 'gray' } } as const;
 
 /** Todos os contratos da carteira: vigência, mensalidade, cobrança e renovação. */
-export default async function ContratosPage({ searchParams }: { searchParams: Promise<{ responsavel?: string }> }) {
+export default async function ContratosPage({ searchParams }: { searchParams: Promise<{ responsavel?: string; situacao?: string; vence?: string; q?: string }> }) {
   const me = await getMe();
-  const { responsavel } = await searchParams;
+  const { responsavel, situacao, vence, q } = await searchParams;
+  const term = q?.trim().toLocaleLowerCase('pt-BR');
   const ids = await visibleAccountIds(me);
   const today = todayISO();
   const money$ = canSeeMoney(me);
@@ -35,7 +36,7 @@ export default async function ContratosPage({ searchParams }: { searchParams: Pr
       autoRenew: contracts.autoRenew,
       billingDay: contracts.billingDay,
       monthly: sql<number>`coalesce((select sum(i.amount_cents) from ${contractItems} i where i.contract_id = ${contracts.id} and i.billing = 'mensal' and (i.end_on is null or i.end_on >= ${today})), 0)::int`,
-      services: sql<number>`(select count(*) from ${contractItems} i where i.contract_id = ${contracts.id})::int`,
+      services: sql<number>`(select count(*) from ${contractItems} i where i.contract_id = ${contracts.id} and (i.end_on is null or i.end_on >= ${today}))::int`,
     })
     .from(contracts)
     .innerJoin(accounts, eq(accounts.id, contracts.accountId))
@@ -44,7 +45,14 @@ export default async function ContratosPage({ searchParams }: { searchParams: Pr
     .where(and(ids === 'all' ? undefined : inArray(contracts.accountId, ids.length ? ids : [0])))
     .orderBy(sql`case ${contracts.status} when 'ativo' then 0 when 'pausado' then 1 else 2 end`, sql`${contracts.endOn} nulls last`, desc(contracts.startOn));
   const owners = [...new Map(all.map((r) => [r.ownerId, r.owner])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
-  const rows = all.filter((r) => !responsavel || String(r.ownerId) === responsavel);
+  const rows = all.filter(
+    (r) =>
+      (!responsavel || String(r.ownerId) === responsavel) &&
+      (!situacao || r.status === situacao) &&
+      // Vence em até N dias: só contratos com fim, ainda não vencidos e sem renovação automática.
+      (!vence || (r.endOn !== null && !r.autoRenew && daysBetween(today, r.endOn) >= 0 && daysBetween(today, r.endOn) <= Number(vence))) &&
+      (!term || r.client.toLocaleLowerCase('pt-BR').includes(term)),
+  );
   const active = rows.filter((r) => r.status === 'ativo');
 
   return (
@@ -55,7 +63,16 @@ export default async function ContratosPage({ searchParams }: { searchParams: Pr
       />
       <div className="mx-auto grid w-full max-w-[1180px] grid-cols-[minmax(0,1fr)] gap-6 px-5 pt-4 pb-36 md:px-12">
         <ClientsNav current="contratos" />
-        {owners.length > 1 ? <FilterBar filters={[{ name: 'responsavel', label: 'Todos os responsáveis', options: owners.map(([id, name]) => ({ value: String(id), label: name })) }]} /> : null}
+        {all.length > 1 ? (
+          <FilterBar
+            search="Buscar cliente"
+            filters={[
+              ...(owners.length > 1 ? [{ name: 'responsavel', label: 'Todos os responsáveis', options: owners.map(([id, name]) => ({ value: String(id), label: name })) }] : []),
+              { name: 'situacao', label: 'Qualquer situação', options: (['ativo', 'pausado', 'encerrado'] as const).map((k) => ({ value: k, label: STATUS[k].label })) },
+              { name: 'vence', label: 'Qualquer vigência', options: [{ value: '30', label: 'Vence em 30 dias' }, { value: '60', label: 'Vence em 60 dias' }, { value: '90', label: 'Vence em 90 dias' }] },
+            ]}
+          />
+        ) : null}
         {!all.length ? (
           <EmptyState icon="contrato" title="Nenhum contrato" description="O contrato nasce junto com o cliente, em Clientes > Novo cliente." />
         ) : !rows.length ? (

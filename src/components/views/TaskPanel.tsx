@@ -154,7 +154,7 @@ export function TaskPanel() {
             <div className="h-40 animate-pulse rounded-ctl bg-fill-soft" />
           </div>
         ) : (
-          <div key={task.id} className={cx('grid flex-1 content-start gap-5 overflow-y-auto px-5 pt-4 pb-10', pending && 'opacity-80')}>
+          <div key={task.id} className={cx('grid flex-1 grid-cols-[minmax(0,1fr)] content-start gap-5 overflow-y-auto px-5 pt-4 pb-10', pending && 'opacity-80')}>
             <div className="grid gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <Badge tone="gray">{task.typeName}</Badge>
