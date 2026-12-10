@@ -18,10 +18,10 @@ import { getMe } from '@/lib/session';
 import { listTasks, taskOptions } from '@/lib/tasks';
 import { RoutineTrack } from '@/components/routines/RoutineTrack';
 import { db } from '@/db';
-import { services as servicesTable } from '@/db/schema';
+import { people as peopleTable, services as servicesTable } from '@/db/schema';
 import { routineTracks } from '@/lib/routine-engine';
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
-import { ClientActions, EditContractButton } from '@/components/clients/ClientForms';
+import { AddContactButton, ClientActions, EditClientButton, EditContractButton } from '@/components/clients/ClientForms';
 import { healthSignals, taxonomyValues } from '@/db/schema';
 import { AddService, OwnerSelect, VolumeInput } from './ServiceControls';
 import { IcpActions, type IcpDraftView } from '@/components/clients/IcpForms';
@@ -71,9 +71,11 @@ export default async function ClientePage({ params, searchParams }: { params: Pr
   const money$ = canSeeMoney(me);
   const today = todayISO();
   const activeContract = detail.contracts.find((c) => c.status === 'ativo');
-  const [taxRows, openSignals] = await Promise.all([
-    db.select({ id: taxonomyValues.id, name: taxonomyValues.label, taxonomy: taxonomyValues.taxonomy }).from(taxonomyValues).where(and(sql`${taxonomyValues.taxonomy} in ('tipo_interacao','motivo_saude')`, eq(taxonomyValues.active, true))).orderBy(asc(taxonomyValues.position)),
+  const canEdit = me.role === 'diretoria' || detail.account.ownerId === me.id;
+  const [taxRows, openSignals, team] = await Promise.all([
+    db.select({ id: taxonomyValues.id, name: taxonomyValues.label, taxonomy: taxonomyValues.taxonomy }).from(taxonomyValues).where(and(sql`${taxonomyValues.taxonomy} in ('tipo_interacao','motivo_saude','segmento')`, eq(taxonomyValues.active, true))).orderBy(asc(taxonomyValues.position)),
     db.select({ id: healthSignals.id, level: healthSignals.level, reason: taxonomyValues.label, note: healthSignals.note }).from(healthSignals).innerJoin(taxonomyValues, eq(taxonomyValues.id, healthSignals.reasonId)).where(and(eq(healthSignals.accountId, id), isNull(healthSignals.resolvedAt))),
+    canEdit ? db.select({ id: peopleTable.id, name: peopleTable.name }).from(peopleTable).where(and(eq(peopleTable.active, true), eq(peopleTable.kind, 'humano'))).orderBy(asc(peopleTable.name)) : [],
   ]);
 
   return (
@@ -91,6 +93,14 @@ export default async function ClientePage({ params, searchParams }: { params: Pr
             <Badge tone={STATUS_TONE[summary.status]} dot>{STATUS_LABEL[summary.status]}</Badge>
             <Badge tone={HEALTH_TONE[summary.health]}>Saúde: {HEALTH_LABEL[summary.health]}</Badge>
             <ClientActions accountId={id} types={taxRows.filter((t) => t.taxonomy === 'tipo_interacao')} reasons={taxRows.filter((t) => t.taxonomy === 'motivo_saude')} signals={openSignals} />
+            {canEdit ? (
+              <EditClientButton
+                accountId={id}
+                segments={taxRows.filter((t) => t.taxonomy === 'segmento')}
+                people={team}
+                value={{ tradeName: detail.org.tradeName, cnpj: detail.org.cnpj ? cnpjLabel(detail.org.cnpj) : null, city: detail.org.city, uf: detail.org.uf, segmentId: detail.org.segmentId, ownerId: detail.account.ownerId }}
+              />
+            ) : null}
           </>
         }
       />
@@ -109,7 +119,8 @@ export default async function ClientePage({ params, searchParams }: { params: Pr
             <Prop icon="contrato" label="Contrato">
               {activeContract ? (
                 <>
-                  até {shortDate(activeContract.endOn)} {activeContract.autoRenew ? <span className="text-fg-3">· renova sozinho</span> : <span className="text-bad">· sem renovação automática</span>}
+                  {activeContract.endOn ? <>até {shortDate(activeContract.endOn)} </> : 'sem data de fim '}
+                  {activeContract.autoRenew ? <span className="text-fg-3">· renova sozinho</span> : activeContract.endOn ? <span className="text-bad">· sem renovação automática</span> : null}
                 </>
               ) : (
                 <span className="text-fg-4">Sem contrato ativo</span>
@@ -351,8 +362,9 @@ async function Overview({ id, summary, detail, me }: { id: number; summary: Acco
           </ul>
         </Card>
 
-        <Card title="Pessoas do cliente" padded={false}>
-          <ul className="p-1.5">
+        <Card title="Pessoas do cliente" padded={false} actions={<AddContactButton accountId={id} />}>
+          {!detail.contacts.length ? <p className="px-6 py-5 text-[13px] text-fg-3">Ninguém cadastrado. Quem decide, opera e aprova o ICP fica aqui.</p> : null}
+          <ul className="p-1.5 empty:hidden">
             {detail.contacts.map((c) => (
               <li key={c.id} className="flex min-h-11 items-center gap-3 px-3">
                 <span className="grid size-7 shrink-0 place-items-center rounded-full bg-[#d8e3f0] text-[10.5px] font-semibold text-[#27415f]">{c.name.split(' ').map((p) => p[0]).slice(0, 2).join('')}</span>
@@ -428,6 +440,8 @@ async function ServicesTab({ id, detail, money$, today, me }: { id: number; deta
       {detail.contracts.map((c) => {
         const monthly = c.items.filter((i) => i.billing === 'mensal' && (!i.endOn || i.endOn >= today)).reduce((sum, i) => sum + i.amountCents, 0);
         const canEdit = me.role === 'diretoria' || detail.account.ownerId === me.id;
+        // Upsell só oferece o que o contrato ainda não tem.
+        const addable = catalog.filter((sv) => !c.items.some((i) => i.service === sv.name && (!i.endOn || i.endOn >= today)));
         return (
           <Card
             key={c.id}
@@ -463,11 +477,11 @@ async function ServicesTab({ id, detail, money$, today, me }: { id: number; deta
                 <b className="font-display text-[19px] font-semibold tabular-nums">{money(monthly)}</b>
               </p>
             ) : null}
-            {canEdit && c.status === 'ativo' ? <div className="mt-4"><AddService accountId={id} ownerId={detail.account.ownerId} services={catalog} people={people} /></div> : null}
+            {canEdit && c.status === 'ativo' && addable.length ? <div className="mt-4"><AddService accountId={id} ownerId={detail.account.ownerId} services={addable} people={people} /></div> : null}
             <h3 className="mt-8 mb-1 text-[13px] font-semibold">Condições</h3>
             <div className="grid gap-x-10 md:grid-cols-2">
               <div>
-                <Prop icon="calendario" label="Vigência">{shortDate(c.startOn)} até {c.endOn ? shortDate(c.endOn) : 'sem data'}</Prop>
+                <Prop icon="calendario" label="Vigência">{c.endOn ? `${shortDate(c.startOn)} até ${shortDate(c.endOn)}` : `desde ${shortDate(c.startOn)}, sem data de fim`}</Prop>
                 <Prop icon="setas" label="Renovação">{c.autoRenew ? 'Automática' : 'Manual'}</Prop>
                 <Prop icon="relogio" label="Fidelidade">{c.loyaltyMonths ? `${c.loyaltyMonths} meses` : 'Sem fidelidade'}</Prop>
               </div>

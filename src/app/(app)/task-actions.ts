@@ -1,6 +1,6 @@
 'use server';
 
-import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 
 import { db } from '@/db';
@@ -25,7 +25,7 @@ import {
 import { canSeePage, visibleProjectIds } from '@/lib/access';
 import { environments } from '@/db/schema';
 import { redirect } from 'next/navigation';
-import { addDays, todayISO } from '@/lib/format';
+import { addDays, daysBetween, todayISO } from '@/lib/format';
 import { advanceRoutine } from '@/lib/routine-engine';
 import { getMe, type Me } from '@/lib/session';
 import { deliveryBlocker } from '@/lib/deliveries';
@@ -143,20 +143,53 @@ async function releaseSuccessors(me: Me, taskId: number) {
 const EDITABLE = ['title', 'statusId', 'assigneeId', 'priorityId', 'dueOn', 'startOn'] as const;
 type Editable = (typeof EDITABLE)[number];
 
-export async function updateTask(taskId: number, field: Editable, value: string | number | null): Promise<Result> {
+export async function updateTask(taskId: number, field: Editable, value: string | number | null): Promise<Result & { moved?: number }> {
   if (!EDITABLE.includes(field)) return { ok: false, error: 'Campo não editável.' };
   if (field === 'statusId') return moveTask(taskId, Number(value), null);
   const me = await getMe();
   const task = await guard(me, taskId);
   if (field === 'title' && !String(value ?? '').trim()) return { ok: false, error: 'O título não pode ficar vazio.' };
   const clean = value === '' ? null : value;
+  if (field === 'dueOn' && clean !== null && !/^\d{4}-\d{2}-\d{2}$/.test(String(clean))) return { ok: false, error: 'Prazo inválido.' };
   await db.update(tasks).set({ [field]: clean, revision: sql`${tasks.revision} + 1` }).where(eq(tasks.id, taskId));
   await audit(me, 'tarefa', taskId, field, task[field], clean);
+  let moved = 0;
+  if (field === 'dueOn' && task.dueOn && clean) moved = await shiftSuccessors(me, taskId, daysBetween(task.dueOn, String(clean)));
   if (field === 'assigneeId' && clean && clean !== me.id) {
     await db.insert(notifications).values({ personId: Number(clean), event: 'atribuicao', entityType: 'tarefa', entityId: taskId, title: `${me.name} atribuiu a você ${task.title}`, actorId: me.id });
   }
   revalidatePath('/', 'layout');
-  return { ok: true };
+  return { ok: true, moved };
+}
+
+/**
+ * Adiou ou adiantou um passo: os passos seguintes ainda abertos andam o mesmo
+ * tanto, em cascata, para a rotina não ficar com prazo antes do passo anterior.
+ * Os passos que ainda não nasceram já contam da conclusão real.
+ */
+async function shiftSuccessors(me: Me, taskId: number, delta: number) {
+  if (!delta) return 0;
+  const seen = new Set<number>([taskId]);
+  const queue = [taskId];
+  while (queue.length) {
+    const id = queue.shift()!;
+    const next = await db
+      .select({ id: tasks.id, dueOn: tasks.dueOn, startOn: tasks.startOn, category: statuses.category })
+      .from(taskDependencies)
+      .innerJoin(tasks, eq(tasks.id, taskDependencies.afterId))
+      .innerJoin(statuses, eq(statuses.id, tasks.statusId))
+      .where(eq(taskDependencies.beforeId, id));
+    for (const t of next) {
+      if (seen.has(t.id) || t.category === 'concluido' || t.category === 'cancelado') continue;
+      seen.add(t.id);
+      queue.push(t.id);
+      if (!t.dueOn) continue;
+      const dueOn = addDays(t.dueOn, delta);
+      await db.update(tasks).set({ dueOn, ...(t.startOn ? { startOn: addDays(t.startOn, delta) } : {}), revision: sql`${tasks.revision} + 1` }).where(eq(tasks.id, t.id));
+      await audit(me, 'tarefa', t.id, 'dueOn', t.dueOn, dueOn);
+    }
+  }
+  return seen.size - 1;
 }
 
 export async function saveTaskDescription(taskId: number, doc: Doc): Promise<Result> {
@@ -252,17 +285,31 @@ export async function resolveBlock(blockId: number): Promise<Result> {
 }
 
 /** Criação rápida: título, projeto e, opcionalmente, status e prazo. */
-export async function createTask(input: { projectId: number; title: string; statusId?: number; due?: string | null; typeId?: number }): Promise<Result & { id?: number }> {
+/** Onde uma tarefa nova pode morar: os projetos ativos que a pessoa enxerga. */
+export async function taskTargets(): Promise<Array<{ id: number; name: string }>> {
+  const me = await getMe();
+  const visible = await visibleProjectIds(me);
+  if (visible !== 'all' && !visible.length) return [];
+  return db
+    .select({ id: projects.id, name: projects.name })
+    .from(projects)
+    .where(and(eq(projects.status, 'ativo'), visible === 'all' ? undefined : inArray(projects.id, visible)))
+    .orderBy(asc(projects.name));
+}
+
+export async function createTask(input: { projectId: number; title: string; statusId?: number; due?: string | null; typeId?: number; forMe?: boolean }): Promise<Result & { id?: number }> {
   const me = await getMe();
   const visible = await visibleProjectIds(me);
   if (visible !== 'all' && !visible.includes(input.projectId)) return { ok: false, error: 'Sem acesso a este projeto.' };
   if (!input.title.trim()) return { ok: false, error: 'Escreva o título.' };
+  if (input.due && !/^\d{4}-\d{2}-\d{2}$/.test(input.due)) return { ok: false, error: 'Prazo inválido.' };
   const [project] = await db.select().from(projects).where(eq(projects.id, input.projectId));
+  if (!project) return { ok: false, error: 'Escolha onde a tarefa fica.' };
   const [first] = await db.select().from(statuses).orderBy(asc(statuses.position)).limit(1);
   const typeId = input.typeId ?? (await db.query.taskTypes.findFirst({ where: (t, { eq: e }) => e(t.name, 'Tarefa interna') }))?.id ?? 1;
   const [row] = await db
     .insert(tasks)
-    .values({ projectId: input.projectId, title: input.title.trim(), statusId: input.statusId ?? first.id, typeId, assigneeId: project?.ownerId ?? me.id, dueOn: input.due ?? null, createdById: me.id, origin: 'pessoa', rank: -Date.now() % 100000 })
+    .values({ projectId: input.projectId, title: input.title.trim(), statusId: input.statusId ?? first.id, typeId, assigneeId: input.forMe ? me.id : (project?.ownerId ?? me.id), dueOn: input.due || null, createdById: me.id, origin: 'pessoa', rank: -Date.now() % 100000 })
     .returning({ id: tasks.id });
   await audit(me, 'tarefa', row.id, 'criada', null, input.title.trim());
   revalidatePath('/', 'layout');

@@ -109,7 +109,7 @@ export function VolumeInput({ itemId, volume, unit }: { itemId: number; volume: 
             router.refresh();
           });
         }}
-        className="h-8 w-20 rounded-ctl bg-surface px-2 text-right text-[13px] tabular-nums outline-none ring-1 ring-line ring-inset focus:ring-accent-mark"
+        className="h-8 w-24 rounded-ctl bg-surface px-2 text-right text-[13px] tabular-nums outline-none ring-1 ring-line ring-inset focus:ring-accent-mark"
       />
       {unit} por ciclo
     </label>

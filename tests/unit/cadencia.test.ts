@@ -5,6 +5,7 @@ import { recordDelivery } from '@/app/(app)/delivery-actions';
 import { approveIcp, openIcpDraft, saveIcpDraft } from '@/app/(app)/icp-actions';
 import { answerDecision, completeTask } from '@/app/(app)/task-actions';
 import { db } from '@/db';
+import { todayISO } from '@/lib/format';
 import * as s from '@/db/schema';
 import { nextMonthSameDay } from '@/lib/routine-engine';
 import { CARLA, DAVI, LUIZ, actAs } from '../support/actor';
@@ -93,7 +94,7 @@ describe('passo em paralelo', () => {
     const after = await tasksOf(accountId);
     const material = after.find((t) => t.title === 'Enviar o material da sessão')!;
     const ask = after.find((t) => t.title === 'Perguntar se a sessão ajudou')!;
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayISO(); // o app conta o dia no fuso de São Paulo
     const plus = (n: number) => new Date(Date.parse(`${today}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
     expect(material.dueOn).toBe(plus(1));
     expect(ask.dueOn).toBe(plus(7));
