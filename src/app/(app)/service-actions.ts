@@ -154,7 +154,7 @@ export async function addStep(routineId: number, afterPosition: number, kind: St
   return { ok: true };
 }
 
-export async function updateStep(stepId: number, patch: { title?: string; delayDays?: number; taskTypeId?: number | null; assignee?: 'titular' | 'pessoa'; assigneeId?: number | null; jumpToStepId?: number | null; endsOnboarding?: boolean; checklist?: Array<{ text: string; required: boolean }>; parallel?: boolean; cadence?: Cadence; waitForStepId?: number | null }): Promise<Result> {
+export async function updateStep(stepId: number, patch: { title?: string; delayDays?: number; taskTypeId?: number | null; assignee?: 'titular' | 'pessoa'; assigneeId?: number | null; jumpToStepId?: number | null; endsOnboarding?: boolean; checklist?: Array<{ text: string; required: boolean }>; parallel?: boolean; cadence?: Cadence; waitForStepId?: number | null; icpRole?: 'montar' | 'aprovar' | null }): Promise<Result> {
   await admin();
   if (patch.title !== undefined && !patch.title.trim()) return { ok: false, error: 'Dê um nome ao passo.' };
   if (patch.delayDays !== undefined && (patch.delayDays < 0 || patch.delayDays > 365)) return { ok: false, error: 'Prazo entre 0 e 365 dias.' };
@@ -163,6 +163,7 @@ export async function updateStep(stepId: number, patch: { title?: string; delayD
     const both = await db.select({ templateId: templateSteps.templateId }).from(templateSteps).where(inArray(templateSteps.id, [stepId, patch.jumpToStepId]));
     if (both.length !== 2 || both[0].templateId !== both[1].templateId) return { ok: false, error: 'O destino precisa ser um passo desta rotina.' };
   }
+  if (patch.icpRole !== undefined && patch.icpRole !== null && !['montar', 'aprovar'].includes(patch.icpRole)) return { ok: false, error: 'Ligação com o ICP inválida.' };
   if (patch.waitForStepId) {
     // Só vale esperar um passo de outra rotina do mesmo serviço.
     const rows = await db.select({ id: templateSteps.id, templateId: templateSteps.templateId, serviceId: projectTemplates.serviceId }).from(templateSteps).innerJoin(projectTemplates, eq(projectTemplates.id, templateSteps.templateId)).where(inArray(templateSteps.id, [stepId, patch.waitForStepId]));

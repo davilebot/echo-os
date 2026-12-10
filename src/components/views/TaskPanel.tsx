@@ -208,8 +208,8 @@ export function TaskPanel() {
                   <Icon name="bloqueio" className="size-4" /> Bloquear
                 </Button>
               ) : null}
-              {/* Passo que fala de ICP leva direto ao ICP do cliente, onde ele é montado e aprovado. */}
-              {task.account && !done && /\bICP\b/.test(task.title) ? (
+              {/* Passo ligado ao ICP leva direto ao ICP do cliente, onde ele é montado e aprovado. */}
+              {task.account && !done && task.routine?.icp ? (
                 <Link href={`/clientes/${task.account.id}?aba=icp`} className="inline-flex h-9 items-center rounded-full px-3 text-[13px] font-medium text-accent hover:bg-hover">
                   Abrir o ICP
                 </Link>

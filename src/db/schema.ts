@@ -449,6 +449,8 @@ export const templateSteps = pgTable('template_steps', {
   jumpToStepId: integer('jump_to_step_id'),
   /** Passo de outra rotina do mesmo serviço que precisa estar concluído antes deste começar (ex.: revisar a primeira entrega espera a entrega). */
   waitForStepId: integer('wait_for_step_id'),
+  /** Ligação do passo com o ICP do cliente: montar (a tarefa abre o ICP) ou aprovar (a decisão se responde quando o ICP é aprovado). */
+  icpRole: text('icp_role').$type<'montar' | 'aprovar'>(),
   endsOnboarding: boolean('ends_onboarding').notNull().default(false),
   /** Passo em paralelo: conta do mesmo ponto que o passo anterior e a rotina segue sem esperar por ele. */
   parallel: boolean('parallel').notNull().default(false),

@@ -6,7 +6,8 @@ import { db } from '@/db';
 import * as s from '@/db/schema';
 import { icpHistory, icpOnDate } from '@/lib/icp';
 import { CARLA, DAVI, LUIZ, actAs } from '../support/actor';
-import { accountIdByName } from '../support/factory';
+import { accountIdByName, checkAll, newClient, tasksOf } from '../support/factory';
+import { completeTask } from '@/app/(app)/task-actions';
 
 const empty = { grayArea: '', contactsPerCompany: null, reason: '' };
 
@@ -97,5 +98,27 @@ describe('ICP', () => {
     await actAs(CARLA);
     const aurora = await accountIdByName('Aurora Comercial');
     expect((await openIcpDraft(aurora, 'x')).ok).toBe(false);
+  });
+
+  it('aprovar o ICP responde a decisão marcada no passo, mesmo com outro título', async () => {
+    await actAs(DAVI);
+    const { accountId } = await newClient({ ownerEmail: LUIZ, services: [{ shortName: 'Leads', cents: 3_000_00 }] });
+    const [org] = await db.select({ id: s.accounts.organizationId }).from(s.accounts).where(eq(s.accounts.id, accountId));
+    const [contact] = await db.insert(s.contacts).values({ organizationId: org.id, name: 'Quem aprova' }).returning();
+    await db.insert(s.accountContacts).values({ accountId, contactId: contact.id, roles: ['aprovador_icp'] });
+    await actAs(LUIZ);
+    const tasks = await tasksOf(accountId);
+    for (const title of ['Fazer o kickoff com o cliente', 'Montar o ICP e mandar para aprovação']) {
+      const t = tasks.find((x) => x.title === title)!;
+      await checkAll(t.id);
+      await completeTask(t.id);
+    }
+    const decision = tasks.find((t) => t.title === 'O cliente aprovou o ICP?')!;
+    await db.update(s.tasks).set({ title: 'Cliente deu o ok no perfil?' }).where(eq(s.tasks.id, decision.id));
+    const { versionId } = await openIcpDraft(accountId, '');
+    await saveIcpDraft(versionId!, { ...empty, criteria: { segmento: { incluir: 'Software para empresas' } } });
+    expect(await approveIcp(versionId!, { contactId: contact.id, approvedOn: '2026-12-01', effectiveOn: '2026-12-01', evidenceUrl: '' })).toEqual({ ok: true });
+    const [row] = await db.select().from(s.tasks).where(eq(s.tasks.id, decision.id));
+    expect(row.answer).toBe('sim');
   });
 });

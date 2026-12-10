@@ -51,7 +51,7 @@ export type TaskDetail = {
   assigneeId: number | null;
   dueOn: string | null;
   answer: 'sim' | 'nao' | null;
-  routine: { name: string; step: number; total: number; kind: 'passo' | 'decisao' | 'repetir'; question: string; yes: string | null; no: string | null } | null;
+  routine: { name: string; step: number; total: number; kind: 'passo' | 'decisao' | 'repetir'; question: string; yes: string | null; no: string | null; icp: 'montar' | 'aprovar' | null } | null;
   startOn: string | null;
   origin: string;
   project: { id: number; name: string };
@@ -266,7 +266,7 @@ export async function getTaskDetail(taskId: number): Promise<TaskDetail | null> 
 
 /** Onde a tarefa está na rotina e, numa decisão, para onde vai cada resposta. */
 async function routineInfo(routineId: number, stepId: number, name: string) {
-  const steps = await db.select({ id: templateSteps.id, kind: templateSteps.kind, title: templateSteps.title, jumpTo: templateSteps.jumpToStepId }).from(templateSteps).where(eq(templateSteps.templateId, routineId)).orderBy(asc(templateSteps.position));
+  const steps = await db.select({ id: templateSteps.id, kind: templateSteps.kind, title: templateSteps.title, jumpTo: templateSteps.jumpToStepId, icp: templateSteps.icpRole }).from(templateSteps).where(eq(templateSteps.templateId, routineId)).orderBy(asc(templateSteps.position));
   const i = steps.findIndex((st) => st.id === stepId);
   const st = steps[i];
   const label = (x: (typeof steps)[number] | undefined) => (!x ? 'encerra a rotina' : x.kind === 'repetir' ? 'abre o próximo ciclo' : x.title);
@@ -278,5 +278,6 @@ async function routineInfo(routineId: number, stepId: number, name: string) {
     question: st.title,
     yes: st.kind === 'decisao' ? label(steps[i + 1]) : null,
     no: st.kind === 'decisao' ? label(steps.find((x) => x.id === st.jumpTo)) : null,
+    icp: st.icp ?? null,
   };
 }

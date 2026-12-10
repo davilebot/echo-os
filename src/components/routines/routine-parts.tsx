@@ -22,6 +22,7 @@ export type EditorStep = {
   parallel: boolean;
   cadence: 'apos_conclusao' | 'mesmo_dia' | 'apos_primeira_entrega';
   waitForStepId: number | null;
+  icpRole: 'montar' | 'aprovar' | null;
 };
 
 export const CADENCE: Record<EditorStep['cadence'], string> = {
@@ -170,6 +171,16 @@ export function StepForm({ st, index, steps, types, people, who, run, others = [
           >
             <option value="titular">O {who}</option>
             {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </label>
+      ) : null}
+      {st.kind !== 'repetir' ? (
+        <label className="grid gap-2">
+          <span className="text-[12.5px] text-fg-3">Ligação com o ICP</span>
+          <select value={st.icpRole ?? ''} onChange={(e) => run(() => updateStep(st.id, { icpRole: (e.target.value || null) as EditorStep['icpRole'] }))} className={field}>
+            <option value="">Nenhuma</option>
+            {st.kind === 'passo' ? <option value="montar">Montar o ICP: a tarefa leva ao ICP do cliente</option> : null}
+            {st.kind === 'decisao' ? <option value="aprovar">Aprovação do ICP: responde Sim quando o ICP for aprovado</option> : null}
           </select>
         </label>
       ) : null}

@@ -252,12 +252,12 @@ async function main() {
     .returning();
 
   /* Rotinas dos serviços: a do responsável e, quando faz sentido, a do gestor dele */
-  type StepIn = { kind?: s.StepKind; type?: string; title: string; delay: number; jump?: number; waitFor?: string; ends?: boolean; parallel?: boolean; checklist?: Array<{ text: string; required: boolean }>; page?: number };
+  type StepIn = { kind?: s.StepKind; type?: string; title: string; delay: number; jump?: number; waitFor?: string; icp?: 'montar' | 'aprovar'; ends?: boolean; parallel?: boolean; checklist?: Array<{ text: string; required: boolean }>; page?: number };
   const routine = async (serviceId: number, audience: s.RoutineAudience, name: string, list: StepIn[]) => {
     const [r] = await db.insert(s.projectTemplates).values({ serviceId, audience, name }).returning();
     const rows = await db
       .insert(s.templateSteps)
-      .values(list.map((st, position) => ({ templateId: r.id, position, kind: st.kind ?? 'passo', taskTypeId: st.kind === 'repetir' ? null : tt[st.kind === 'decisao' ? 'Decisão' : st.type ?? 'Tarefa'], title: st.title, delayDays: st.delay, endsOnboarding: st.ends ?? false, parallel: st.parallel ?? false, checklist: st.checklist ?? [], instructionsPageId: st.page ?? null })))
+      .values(list.map((st, position) => ({ templateId: r.id, position, kind: st.kind ?? 'passo', taskTypeId: st.kind === 'repetir' ? null : tt[st.kind === 'decisao' ? 'Decisão' : st.type ?? 'Tarefa'], title: st.title, delayDays: st.delay, endsOnboarding: st.ends ?? false, parallel: st.parallel ?? false, checklist: st.checklist ?? [], instructionsPageId: st.page ?? null, icpRole: st.icp ?? null })))
       .returning();
     for (const [i, st] of list.entries()) if (st.jump !== undefined) await db.update(s.templateSteps).set({ jumpToStepId: rows[st.jump].id }).where(eq(s.templateSteps.id, rows[i].id));
     for (const [i, st] of list.entries()) {
@@ -269,8 +269,8 @@ async function main() {
   };
   await routine(svLeads.id, 'responsavel', 'Ciclo de Leads', [
     { type: 'Reunião', title: 'Fazer o kickoff com o cliente', delay: 3, page: kickProc.id, checklist: [{ text: 'Conferir serviços e volume com o cliente', required: true }, { text: 'Identificar quem aprova o ICP', required: false }, { text: 'Enviar convite da reunião', required: true }] },
-    { title: 'Montar o ICP e mandar para aprovação', delay: 2 },
-    { kind: 'decisao', title: 'O cliente aprovou o ICP?', delay: 2, jump: 1 },
+    { title: 'Montar o ICP e mandar para aprovação', delay: 2, icp: 'montar' },
+    { kind: 'decisao', title: 'O cliente aprovou o ICP?', delay: 2, jump: 1, icp: 'aprovar' },
     { type: 'Entrega de lista', title: 'Entregar a lista do ciclo', delay: 7, checklist: [{ text: 'Conferir amostra de 20 empresas', required: true }, { text: 'Remover empresas da base de exclusão', required: true }] },
     { type: 'Contato com o cliente', title: 'Perguntar se deu tudo certo com a lista', delay: 2 },
     { type: 'Contato com o cliente', title: 'Recolher o feedback da lista', delay: 3, ends: true },
