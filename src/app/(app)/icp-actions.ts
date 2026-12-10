@@ -134,7 +134,7 @@ export async function saveIcpDraft(versionId: number, input: IcpDraftInput): Pro
  * Aprovação do cliente: o rascunho vira vigente a partir do início de uso, e a
  * vigente anterior vira substituída. Parciais antigas continuam presas à versão delas.
  */
-export async function approveIcp(versionId: number, input: { contactId: number; approvedOn: string; effectiveOn: string; evidenceUrl: string }): Promise<Result> {
+export async function approveIcp(versionId: number, input: { contactId: number; approvedOn: string; effectiveOn: string; evidenceUrl: string }): Promise<Result | { ok: true; warning: string }> {
   const { me, v } = await versionFor(versionId);
   if (!v) return { ok: false, error: 'Sem acesso a este ICP.' };
   if (v.status !== 'rascunho') return { ok: false, error: 'Esta versão já foi aprovada.' };
@@ -161,9 +161,14 @@ export async function approveIcp(versionId: number, input: { contactId: number; 
   const asks = await db.execute<{ id: number }>(sql`
     select t.id from tasks t join projects p on p.id = t.project_id join statuses st on st.id = t.status_id join template_steps ts on ts.id = t.template_step_id
     where p.account_id = ${v.accountId} and ts.kind = 'decisao' and ts.icp_role = 'aprovar' and t.answer is null and st.category not in ('concluido', 'cancelado')`);
-  for (const ask of asks) await answerDecision(ask.id, 'sim');
+  const pending: string[] = [];
+  for (const ask of asks) {
+    const r = await answerDecision(ask.id, 'sim');
+    if (!r.ok) pending.push(r.error);
+  }
   revalidatePath(`/clientes/${v.accountId}`);
-  return { ok: true };
+  // Aprovado, mas a decisão da rotina ficou aberta: quem aprovou precisa saber por quê.
+  return pending.length ? { ok: true, warning: `ICP aprovado. A pergunta da rotina ficou aberta: ${pending[0].charAt(0).toLowerCase()}${pending[0].slice(1)}` } : { ok: true };
 }
 
 export async function discardIcpDraft(versionId: number): Promise<Result> {

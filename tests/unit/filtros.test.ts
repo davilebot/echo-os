@@ -38,8 +38,12 @@ describe('alcance configurável do gestor', () => {
     const [carla] = await db.select().from(people).where(eq(people.email, CARLA));
     await db.update(memberships).set({ supervisorId: luiz.id }).where(eq(memberships.personId, carla.id));
     expect(await canSeeAccount(luiz, accountId)).toBe(true);
-    // Ver a conta da equipe não dá direito de editar: conta/editar do gestor é só a própria.
+    // O gestor também edita a conta de quem se reporta a ele (conta/editar da equipe).
     const { canEditAccount } = await import('@/lib/access');
+    expect(await canEditAccount(luiz, accountId)).toBe(true);
+    // Edição configurável por papel: só as próprias, e a da equipe deixa de ser editável.
+    const [gestorRole] = await db.select().from(roles).where(eq(roles.key, 'gestor'));
+    await db.update(permissions).set({ scope: 'proprio' }).where(eq(permissions.roleId, gestorRole.id));
     expect(await canEditAccount(luiz, accountId)).toBe(false);
 
     const [gestor] = await db.select().from(roles).where(eq(roles.key, 'gestor'));

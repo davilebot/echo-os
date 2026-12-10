@@ -271,10 +271,10 @@ export function Teams({ teams, people }: { teams: Array<Option & { leadId: numbe
 }
 
 /** Alcance de um papel, editável na tabela de acessos. */
-export function ReachSelect({ roleId, value, label }: { roleId: number; value: Reach; label: string }) {
+export function ReachSelect({ roleId, value, label, action = 'ver' }: { roleId: number; value: Reach; label: string; action?: 'ver' | 'editar' }) {
   const { run } = useRun();
   return (
-    <select aria-label={`Alcance de ${label}`} value={value} onChange={(e) => run(() => setReach(roleId, e.target.value as Reach), 'Acesso atualizado. Vale no próximo clique.')} className={cx(field, 'h-9 max-w-[220px]')}>
+    <select aria-label={`${action === 'ver' ? 'Alcance' : 'Edição'} de ${label}`} value={value} onChange={(e) => run(() => setReach(roleId, e.target.value as Reach, action), 'Acesso atualizado. Vale no próximo clique.')} className={cx(field, 'h-9 max-w-[220px]')}>
       {Object.entries(REACH_LABEL).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
     </select>
   );

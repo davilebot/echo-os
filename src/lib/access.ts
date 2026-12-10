@@ -23,7 +23,10 @@ export async function reachOf(me: Me): Promise<Reach> {
 
 /** De quem a pessoa enxerga o trabalho: só dela, dela e de quem se reporta a ela, do time inteiro, ou de todos. */
 export async function peopleInReach(me: Me): Promise<number[] | 'all'> {
-  const reach = await reachOf(me);
+  return peopleFor(me, await reachOf(me));
+}
+
+async function peopleFor(me: Me, reach: Reach): Promise<number[] | 'all'> {
   if (reach === 'tudo') return 'all';
   if (reach === 'proprio') return [me.id];
   const current = isNull(memberships.endOn);
@@ -56,8 +59,9 @@ export async function visibleAccountIds(me: Me): Promise<number[] | 'all'> {
 }
 
 /**
- * Editar a conta (empresa, contatos, listas) segue a permissão conta/editar, não o
- * alcance de ver: com escopo "proprio", só o dono da conta ou quem cuida de um serviço dela.
+ * Editar a conta (empresa, contatos, listas) segue a permissão conta/editar do papel,
+ * configurável em Ajustes > Equipe. Vale para contas de quem está nesse alcance como
+ * dono ou responsável por um serviço; ter só uma tarefa na conta não dá direito de editar.
  */
 export async function canEditAccount(me: Me, accountId: number): Promise<boolean> {
   if (me.role === 'diretoria') return true;
@@ -67,11 +71,11 @@ export async function canEditAccount(me: Me, accountId: number): Promise<boolean
     .innerJoin(roles, eq(roles.id, permissions.roleId))
     .where(and(eq(roles.key, me.role), eq(permissions.resource, 'conta'), eq(permissions.action, 'editar')))
     .limit(1);
-  if (!row) return false;
-  if (row.scope !== 'proprio') return canSeeAccount(me, accountId);
-  const [own] = await db.select({ id: accounts.id }).from(accounts).where(and(eq(accounts.id, accountId), eq(accounts.ownerId, me.id)));
+  const who = await peopleFor(me, row?.scope ?? 'proprio');
+  if (who === 'all') return true;
+  const [own] = await db.select({ id: accounts.id }).from(accounts).where(and(eq(accounts.id, accountId), inArray(accounts.ownerId, who)));
   if (own) return true;
-  const [serves] = await db.select({ id: projects.id }).from(projects).where(and(eq(projects.accountId, accountId), eq(projects.ownerId, me.id))).limit(1);
+  const [serves] = await db.select({ id: projects.id }).from(projects).where(and(eq(projects.accountId, accountId), inArray(projects.ownerId, who))).limit(1);
   return Boolean(serves);
 }
 

@@ -192,18 +192,19 @@ export async function setActive(personId: number, active: boolean): Promise<Resu
 }
 
 /** Até onde um papel enxerga clientes, projetos e tarefas. A diretoria sempre vê tudo. */
-export async function setReach(roleId: number, reach: Reach): Promise<Result> {
+export async function setReach(roleId: number, reach: Reach, action: 'ver' | 'editar' = 'ver'): Promise<Result> {
   const me = await getMe();
   if (!canConfigure(me)) return { ok: false, error: 'Só a diretoria mexe nos acessos.' };
   if (!(reach in REACH_LABEL)) return { ok: false, error: 'Alcance inválido.' };
   const [role] = await db.select().from(roles).where(eq(roles.id, roleId));
   if (!role || role.key === 'diretoria') return { ok: false, error: 'Papel inválido.' };
-  const where = and(eq(permissions.roleId, roleId), eq(permissions.resource, 'conta'), eq(permissions.action, 'ver'));
+  if (action !== 'ver' && action !== 'editar') return { ok: false, error: 'Permissão inválida.' };
+  const where = and(eq(permissions.roleId, roleId), eq(permissions.resource, 'conta'), eq(permissions.action, action));
   const [before] = await db.select({ scope: permissions.scope }).from(permissions).where(where);
   await db.transaction(async (tx) => {
     await tx.delete(permissions).where(where);
-    await tx.insert(permissions).values({ roleId, resource: 'conta', action: 'ver', scope: reach });
-    await tx.insert(auditLog).values({ entityType: 'papel', entityId: roleId, field: 'alcance', before: (before?.scope ?? null) as never, after: reach as never, actorId: me.id });
+    await tx.insert(permissions).values({ roleId, resource: 'conta', action, scope: reach });
+    await tx.insert(auditLog).values({ entityType: 'papel', entityId: roleId, field: action === 'ver' ? 'alcance' : 'alcance_editar', before: (before?.scope ?? null) as never, after: reach as never, actorId: me.id });
   });
   revalidatePath('/', 'layout');
   return { ok: true };
