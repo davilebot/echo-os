@@ -5,7 +5,7 @@ import { recordDelivery } from '@/app/(app)/delivery-actions';
 import { approveIcp, openIcpDraft, saveIcpDraft } from '@/app/(app)/icp-actions';
 import { answerDecision, completeTask } from '@/app/(app)/task-actions';
 import { db } from '@/db';
-import { todayISO } from '@/lib/format';
+import { todayISO, workday } from '@/lib/format';
 import * as s from '@/db/schema';
 import { nextMonthSameDay } from '@/lib/routine-engine';
 import { CARLA, DAVI, LUIZ, actAs } from '../support/actor';
@@ -57,7 +57,7 @@ describe('cadência do próximo ciclo', () => {
     const { accountId, list } = await atListDelivery();
     await closeCycle(accountId, list.id);
     const next = (await tasksOf(accountId)).find((t) => t.title === 'Entregar a lista do ciclo · ciclo 2')!;
-    expect(next.dueOn).toBe(nextMonthSameDay(list.dueOn!));
+    expect(next.dueOn).toBe(workday(nextMonthSameDay(list.dueOn!)));
   });
 
   it('após a primeira parcial: a primeira entrega já abre o próximo ciclo, uma vez só', async () => {
@@ -95,7 +95,8 @@ describe('passo em paralelo', () => {
     const material = after.find((t) => t.title === 'Enviar o material da sessão')!;
     const ask = after.find((t) => t.title === 'Perguntar se a sessão ajudou')!;
     const today = todayISO(); // o app conta o dia no fuso de São Paulo
-    const plus = (n: number) => new Date(Date.parse(`${today}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+    // Prazo de rotina que cai no fim de semana vai para a segunda.
+    const plus = (n: number) => workday(new Date(Date.parse(`${today}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10));
     expect(material.dueOn).toBe(plus(1));
     expect(ask.dueOn).toBe(plus(7));
 

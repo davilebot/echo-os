@@ -23,7 +23,7 @@ import {
   type EntityType,
 } from '@/db/schema';
 import { canSeePage, visibleProjectIds } from '@/lib/access';
-import { addDays, daysBetween, todayISO } from '@/lib/format';
+import { addDays, daysBetween, todayISO, workday } from '@/lib/format';
 import { advanceRoutine } from '@/lib/routine-engine';
 import { getMe, type Me } from '@/lib/session';
 import { deliveryBlocker } from '@/lib/deliveries';
@@ -128,7 +128,7 @@ async function releaseSuccessors(me: Me, taskId: number) {
     for (const t of next) {
       if (seen.has(t.id) || t.category === 'concluido' || t.category === 'cancelado') continue;
       seen.add(t.id);
-      const dueOn = addDays(base, t.lag);
+      const dueOn = workday(addDays(base, t.lag));
       if (dueOn !== t.dueOn) {
         await db.update(tasks).set(direct ? { dueOn, startOn: base } : { dueOn }).where(eq(tasks.id, t.id));
         await audit(me, 'tarefa', t.id, direct ? 'liberada' : 'dueOn', t.dueOn, dueOn);
@@ -182,6 +182,25 @@ async function shiftSuccessors(me: Me, taskId: number, delta: number) {
       seen.add(t.id);
       queue.push(t.id);
       if (!t.dueOn) continue;
+      const dueOn = addDays(t.dueOn, delta);
+      await db.update(tasks).set({ dueOn, ...(t.startOn ? { startOn: addDays(t.startOn, delta) } : {}), revision: sql`${tasks.revision} + 1` }).where(eq(tasks.id, t.id));
+      await audit(me, 'tarefa', t.id, 'dueOn', t.dueOn, dueOn);
+    }
+  }
+  // A rotina do gestor no mesmo serviço acompanha a do responsável: o que ele
+  // conferiria depois deste passo anda junto, senão ele cobra um kickoff que nem aconteceu.
+  const [moved] = await db.select({ projectId: tasks.projectId, stepId: tasks.templateStepId, dueOn: tasks.dueOn }).from(tasks).where(eq(tasks.id, taskId));
+  const oldDue = moved?.dueOn ? addDays(moved.dueOn, -delta) : null;
+  if (moved?.stepId && oldDue) {
+    const others = await db
+      .select({ id: tasks.id, dueOn: tasks.dueOn, startOn: tasks.startOn })
+      .from(tasks)
+      .innerJoin(statuses, eq(statuses.id, tasks.statusId))
+      .innerJoin(templateSteps, eq(templateSteps.id, tasks.templateStepId))
+      .where(and(eq(tasks.projectId, moved.projectId), sql`${statuses.category} not in ('concluido', 'cancelado')`, sql`${tasks.dueOn} >= ${oldDue}`, sql`${templateSteps.templateId} <> (select template_id from template_steps where id = ${moved.stepId})`));
+    for (const t of others) {
+      if (seen.has(t.id) || !t.dueOn) continue;
+      seen.add(t.id);
       const dueOn = addDays(t.dueOn, delta);
       await db.update(tasks).set({ dueOn, ...(t.startOn ? { startOn: addDays(t.startOn, delta) } : {}), revision: sql`${tasks.revision} + 1` }).where(eq(tasks.id, t.id));
       await audit(me, 'tarefa', t.id, 'dueOn', t.dueOn, dueOn);

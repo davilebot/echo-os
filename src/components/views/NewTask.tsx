@@ -7,6 +7,7 @@ import { createTask, taskTargets } from '@/app/(app)/task-actions';
 import { Sheet } from '@/components/sheet';
 import { useToast } from '@/components/toast';
 import { Button, Field, Input, Select } from '@/components/ui';
+import { onForm } from '@/components/form-submit';
 
 const OPEN_EVENT = 'echo:new-task';
 const LAST_KEY = 'echoos:nova-tarefa:projeto';
@@ -55,7 +56,7 @@ export function NewTaskSheet() {
     <Sheet open onClose={() => setOpen(false)} title="Nova tarefa">
       <form
         className="grid gap-4"
-        action={(form) =>
+        onSubmit={onForm((form) =>
           start(async () => {
             const result = await createTask({ projectId: Number(projectId), title, due: String(form.get('due') ?? ''), forMe: true });
             if (!result.ok) return toast(result.error);
@@ -66,7 +67,7 @@ export function NewTaskSheet() {
             next.set('tarefa', String(result.id));
             router.push(`${pathname}?${next}`, { scroll: false });
           })
-        }
+        )}
       >
         <Field label="O que fazer" htmlFor="nt-title">
           <Input id="nt-title" value={title} onChange={(e) => setTitle(e.target.value)} required placeholder="Ligar para o cliente sobre a lista" data-autofocus />

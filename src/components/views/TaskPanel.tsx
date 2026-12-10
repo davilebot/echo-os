@@ -13,6 +13,7 @@ import { useToast } from '@/components/toast';
 import { Badge, Button, ProgressBar, Select, Textarea } from '@/components/ui';
 import { recordDelivery, reviewDelivery } from '@/app/(app)/delivery-actions';
 import { cnpjLabel, dueLabel, initials, isFullDate, plural, relativeTime, shiftedNote, shortDate } from '@/lib/format';
+import { onForm } from '@/components/form-submit';
 
 type Result = { ok: true } | { ok: false; error: string };
 
@@ -60,12 +61,15 @@ export function TaskPanel() {
   const [reviewing, setReviewing] = useState<number | null>(null);
   const [comment, setComment] = useState('');
   const [newCheck, setNewCheck] = useState('');
+  // Marca na hora; o servidor confirma depois. Some quando a tarefa recarrega.
+  const [checks, setChecks] = useState<Record<number, boolean>>({});
 
   const load = useCallback(async () => {
     if (!id) return;
     const detail = await getTaskDetail(id);
     setMissing(!detail);
     setTask(detail);
+    setChecks({});
   }, [id]);
 
   useEffect(() => {
@@ -107,7 +111,7 @@ export function TaskPanel() {
   };
 
   const done = task ? task.category === 'concluido' || task.category === 'cancelado' : false;
-  const required = task?.checklist.filter((c) => c.required && !c.done).length ?? 0;
+  const required = task?.checklist.filter((c) => c.required && !(checks[c.id] ?? c.done)).length ?? 0;
   const due = task ? dueLabel(task.dueOn, done) : null;
 
   return (
@@ -211,10 +215,10 @@ export function TaskPanel() {
             {blocking ? (
               <form
                 className="grid gap-2 rounded-inner bg-sunken p-3"
-                action={(form) => {
+                onSubmit={onForm((form) => {
                   setBlocking(false);
                   run(() => blockTask(task.id, Number(form.get('reason')), form.get('waiting') as 'cliente', String(form.get('note') ?? '')), 'Tarefa bloqueada');
-                }}
+                })}
               >
                 <div className="grid gap-2 sm:grid-cols-2">
                   <Select name="reason" aria-label="Motivo" required defaultValue="">
@@ -281,8 +285,17 @@ export function TaskPanel() {
                 {task.checklist.map((item) => (
                   <li key={item.id}>
                     <label className="flex min-h-9 cursor-pointer items-center gap-2.5 rounded-ctl px-2 text-[13.5px] hover:bg-hover">
-                      <input type="checkbox" checked={item.done} onChange={(e) => run(() => toggleCheck(item.id, e.target.checked))} className="size-4 accent-[var(--pri)]" />
-                      <span className={cx(item.done && 'text-fg-3 line-through')}>{item.text}</span>
+                      <input
+                        type="checkbox"
+                        checked={checks[item.id] ?? item.done}
+                        onChange={(e) => {
+                          const on = e.target.checked;
+                          setChecks((all) => ({ ...all, [item.id]: on }));
+                          run(() => toggleCheck(item.id, on));
+                        }}
+                        className="size-4 accent-[var(--pri)]"
+                      />
+                      <span className={cx((checks[item.id] ?? item.done) && 'text-fg-3 line-through')}>{item.text}</span>
                       {item.required ? <span className="ml-auto text-[11px] text-fg-4">obrigatório</span> : null}
                     </label>
                   </li>
@@ -290,11 +303,11 @@ export function TaskPanel() {
               </ul>
               <form
                 className="flex gap-2"
-                action={() => {
+                onSubmit={onForm(() => {
                   const text = newCheck;
                   setNewCheck('');
                   run(() => addCheck(task.id, text, false));
-                }}
+                })}
               >
                 <input value={newCheck} onChange={(e) => setNewCheck(e.target.value)} placeholder="Adicionar item" className="h-9 flex-1 rounded-ctl bg-sunken px-3 text-[13px] outline-none placeholder:text-fg-4" />
               </form>
@@ -339,14 +352,14 @@ export function TaskPanel() {
                 {delivering && task.delivery ? (
                   <form
                     className="grid gap-2 rounded-inner bg-sunken p-3"
-                    action={(form) =>
+                    onSubmit={onForm((form) =>
                       run(async () => {
                         const q = String(form.get('quantity') ?? '').trim();
                         const r = await recordDelivery(task.id, { deliveredOn: String(form.get('deliveredOn')), quantity: q ? Number(q) : null, link: String(form.get('link') ?? ''), companies: String(form.get('companies') ?? ''), topic: String(form.get('topic') ?? ''), requestKey: String(form.get('requestKey') ?? '') });
                         if (r.ok) setDelivering(false);
                         return r;
                       }, task.delivery?.counted ? 'Parcial registrada' : 'Sessão registrada')
-                    }
+                    )}
                   >
                     <input type="hidden" name="requestKey" defaultValue={crypto.randomUUID()} />
                     {task.delivery.counted ? (
@@ -393,13 +406,13 @@ export function TaskPanel() {
                         {reviewing === d.id ? (
                           <form
                             className="grid gap-2 border-t border-line-soft p-3"
-                            action={(form) =>
+                            onSubmit={onForm((form) =>
                               run(async () => {
                                 const r = await reviewDelivery(d.id, { approved: Number(form.get('approved') || 0), rejected: Number(form.get('rejected') || 0), note: String(form.get('note') ?? '') });
                                 if (r.ok) setReviewing(null);
                                 return r;
                               }, 'Conferência registrada')
-                            }
+                            )}
                           >
                             <div className="grid grid-cols-2 gap-2">
                               <input name="approved" type="number" min={0} aria-label="Aprovadas" placeholder="Aprovadas" defaultValue={d.review?.approved ?? qty} className={field} />
@@ -468,11 +481,11 @@ export function TaskPanel() {
               </ol>
               <form
                 className="grid gap-2"
-                action={() => {
+                onSubmit={onForm(() => {
                   const text = comment;
                   setComment('');
                   run(() => addComment(task.id, text));
-                }}
+                })}
               >
                 <Textarea value={comment} onChange={(e) => setComment(e.target.value)} rows={2} placeholder="Comentar. Use @Nome para avisar alguém." />
                 {comment.trim() ? (

@@ -19,10 +19,13 @@ describe('uso do dia a dia', () => {
     const kickoff = tasks.find((t) => t.title === 'Fazer o kickoff com o cliente')!;
     const icp = tasks.find((t) => t.title === 'Montar o ICP e mandar para aprovação')!;
     const approved = tasks.find((t) => t.title === 'O cliente aprovou o ICP?')!;
-    const [icpBefore, approvedBefore] = [await dueOf(icp.id), await dueOf(approved.id)];
+    const check = tasks.find((t) => t.title === 'Conferir se o kickoff aconteceu')!;
+    const [icpBefore, approvedBefore, checkBefore] = [await dueOf(icp.id), await dueOf(approved.id), await dueOf(check.id)];
 
     const result = await updateTask(kickoff.id, 'dueOn', addDays(await dueOf(kickoff.id), 7));
-    expect(result).toMatchObject({ ok: true, moved: 2 });
+    // Os 2 passos seguintes e a rotina do gestor do mesmo serviço, que vem depois do kickoff.
+    expect(result).toMatchObject({ ok: true, moved: 5 });
+    expect(await dueOf(check.id)).toBe(addDays(checkBefore!, 7));
     expect(await dueOf(icp.id)).toBe(addDays(icpBefore, 7));
     expect(await dueOf(approved.id)).toBe(addDays(approvedBefore, 7));
 

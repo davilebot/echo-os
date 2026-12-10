@@ -6,6 +6,7 @@ import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 
 import * as s from '@/db/schema';
+import { workday } from '@/lib/format';
 
 type DB = PostgresJsDatabase<typeof s>;
 type Step = typeof s.templateSteps.$inferSelect;
@@ -55,7 +56,7 @@ async function generateFrom(db: DB, project: typeof s.projects.$inferSelect, ste
   for (let i = startIndex; i < steps.length; i++) {
     const step = steps[i];
     if (step.kind === 'repetir') break;
-    const due = addDays(date, step.delayDays);
+    const due = workday(addDays(date, step.delayDays));
     const typeId = step.kind === 'decisao' ? decision ?? step.taskTypeId : step.taskTypeId;
     if (!typeId) throw new Error(`Passo sem tipo: ${step.title}`);
     const [task] = await db

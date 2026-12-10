@@ -112,7 +112,7 @@ export function EditCompanyButton({ accountId, value, people, options, custom, c
             <Label text="UF"><input name="uf" maxLength={2} defaultValue={value.uf ?? ''} className={cx(field, 'uppercase')} /></Label>
             <ListSelect name="originId" label="Como chegou" options={options.origem_conta} value={value.originId} empty="Sem origem" listKey="origem_conta" canConfigure={canConfigure} />
             {people.length ? (
-              <Label text="Gestor da conta">
+              <Label text="Dono da conta">
                 <select name="ownerId" defaultValue={value.ownerId} className={field}>
                   {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                 </select>

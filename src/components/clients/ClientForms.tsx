@@ -12,6 +12,7 @@ import { Button } from '@/components/ui';
 import type { Billing } from '@/db/schema';
 import { money, todayISO } from '@/lib/format';
 import { parseMoney } from '@/lib/parse-money';
+import { onForm } from '@/components/form-submit';
 
 type Option = { id: number; name: string };
 export const field = 'h-10 w-full rounded-ctl bg-sunken px-3 text-[13.5px] outline-none ring-1 ring-line ring-inset focus:ring-accent-mark';
@@ -158,7 +159,7 @@ export function NewClientButton({ people, segments, meId, services }: { people: 
         <Sheet title="Novo cliente" onClose={() => setOpen(false)}>
           <form
             className="grid gap-5 sm:grid-cols-2"
-            action={(form) =>
+            onSubmit={onForm((form) =>
               start(async () => {
                 const r = await createClient({
                   tradeName: String(form.get('tradeName') ?? ''),
@@ -172,7 +173,7 @@ export function NewClientButton({ people, segments, meId, services }: { people: 
                 });
                 if (r && !r.ok) toast(r.error);
               })
-            }
+            )}
           >
             <SectionTitle>Empresa</SectionTitle>
             <Label text="Nome do cliente" className="sm:col-span-2"><input name="tradeName" required autoFocus className={field} /></Label>
@@ -226,14 +227,14 @@ export function ClientActions({ accountId, types, reasons, signals }: { accountI
         <Sheet title="Registrar conversa" onClose={() => setOpen(null)}>
           <form
             className="grid gap-5 sm:grid-cols-2"
-            action={(form) =>
+            onSubmit={onForm((form) =>
               start(async () =>
                 done(
                   await logInteraction({ accountId, typeId: Number(form.get('typeId')), at: String(form.get('at')), title: String(form.get('title') ?? ''), summary: String(form.get('summary') ?? ''), nextStep: String(form.get('nextStep') ?? '') }),
                   'Conversa registrada.',
                 ),
               )
-            }
+            )}
           >
             <Label text="Tipo">
               <select name="typeId" className={field}>{types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
@@ -270,7 +271,7 @@ export function ClientActions({ accountId, types, reasons, signals }: { accountI
           )}
           <form
             className="grid gap-5 sm:grid-cols-2"
-            action={(form) => start(async () => done(await raiseSignal({ accountId, level: form.get('level') === 'risco' ? 'risco' : 'atencao', reasonId: Number(form.get('reasonId')), note: String(form.get('note') ?? '') }), 'Sinal registrado.'))}
+            onSubmit={onForm((form) => start(async () => done(await raiseSignal({ accountId, level: form.get('level') === 'risco' ? 'risco' : 'atencao', reasonId: Number(form.get('reasonId')), note: String(form.get('note') ?? '') }), 'Sinal registrado.')))}
           >
             <Label text="Nível">
               <select name="level" className={field}><option value="atencao">Atenção</option><option value="risco">Risco</option></select>
@@ -302,7 +303,7 @@ export function EditContractButton({ contractId, status, value }: { contractId: 
         <Sheet title="Editar contrato" onClose={() => setOpen(false)}>
           <form
             className="grid gap-5 sm:grid-cols-2"
-            action={(form) =>
+            onSubmit={onForm((form) =>
               start(async () => {
                 const st = String(form.get('status'));
                 const r = await updateContract(contractId, { ...readContract(form), status: st === 'pausado' || st === 'encerrado' ? st : 'ativo' });
@@ -311,7 +312,7 @@ export function EditContractButton({ contractId, status, value }: { contractId: 
                 setOpen(false);
                 router.refresh();
               })
-            }
+            )}
           >
             <Label text="Situação" className="sm:col-span-2">
               <select name="status" defaultValue={status === 'rascunho' ? 'ativo' : status} className={field}>

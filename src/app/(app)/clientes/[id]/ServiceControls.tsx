@@ -9,6 +9,7 @@ import { Button } from '@/components/ui';
 import type { Billing } from '@/db/schema';
 import { todayISO } from '@/lib/format';
 import { parseMoney } from '@/lib/parse-money';
+import { onForm } from '@/components/form-submit';
 
 const field = 'h-9 w-full rounded-ctl bg-sunken px-3 text-[13px] outline-none ring-1 ring-line ring-inset focus:ring-accent-mark';
 type Option = { id: number; name: string };
@@ -46,7 +47,7 @@ export function AddService({ accountId, ownerId, services, people }: { accountId
   return (
     <form
       className="grid gap-3 rounded-card bg-surface p-4 shadow-surface sm:grid-cols-2 lg:grid-cols-5"
-      action={(form) =>
+      onSubmit={onForm((form) =>
         start(async () => {
           const serviceId = Number(form.get('serviceId'));
           const r = await addService({ accountId, serviceId, ownerId: Number(form.get('ownerId')) || null, amountCents: parseMoney(String(form.get('amount') ?? '')), billing: services.find((s) => s.id === serviceId)?.billing ?? 'mensal', startOn: String(form.get('startOn')) });
@@ -57,7 +58,7 @@ export function AddService({ accountId, ownerId, services, people }: { accountId
           }
           router.refresh();
         })
-      }
+      )}
     >
       <label className="grid gap-1 text-[12px] text-fg-3 lg:col-span-2">
         Serviço

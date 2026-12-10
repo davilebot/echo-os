@@ -9,6 +9,7 @@ import { cx } from '@/components/cx';
 import { useToast } from '@/components/toast';
 import { Button } from '@/components/ui';
 import { todayISO } from '@/lib/format';
+import { onForm } from '@/components/form-submit';
 
 type Dimension = 'segmento' | 'regiao' | 'porte' | 'cargo' | 'area' | 'senioridade';
 type Operator = 'incluir' | 'excluir' | 'obrigatorio';
@@ -56,7 +57,7 @@ export function IcpActions({ accountId, hasCurrent, draft, contacts, suggestions
 
       {open === 'abrir' ? (
         <Sheet title="Revisar o ICP" onClose={() => setOpen(null)}>
-          <form className="grid gap-5" action={(form) => start(async () => done(await openIcpDraft(accountId, String(form.get('reason') ?? '')), 'Rascunho criado a partir da versão vigente.', 'editar'))}>
+          <form className="grid gap-5" onSubmit={onForm((form) => start(async () => done(await openIcpDraft(accountId, String(form.get('reason') ?? '')), 'Rascunho criado a partir da versão vigente.', 'editar')))}>
             <Label text="Por que o ICP vai mudar?"><textarea name="reason" required autoFocus rows={3} className={cx(field, 'h-auto py-2.5 leading-relaxed')} /></Label>
             <p className="text-[13px] text-fg-3">O rascunho começa igual à versão vigente. A vigente continua valendo até o cliente aprovar a nova.</p>
             <div className="flex justify-end gap-2">
@@ -131,14 +132,14 @@ export function IcpActions({ accountId, hasCurrent, draft, contacts, suggestions
         <Sheet title="Aprovação do cliente" onClose={() => setOpen(null)}>
           <form
             className="grid gap-5 sm:grid-cols-2"
-            action={(form) =>
+            onSubmit={onForm((form) =>
               start(async () =>
                 done(
                   await approveIcp(draft.id, { contactId: Number(form.get('contactId')), approvedOn: String(form.get('approvedOn')), effectiveOn: String(form.get('effectiveOn')), evidenceUrl: String(form.get('evidenceUrl') ?? '') }),
                   'ICP aprovado. A versão anterior ficou no histórico.',
                 ),
               )
-            }
+            )}
           >
             <Label text="Quem aprovou pelo cliente" className="sm:col-span-2">
               <select name="contactId" required className={field}>{contacts.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
