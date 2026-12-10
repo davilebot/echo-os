@@ -511,7 +511,7 @@ async function ServicesTab({ id, detail, money$, today, me }: { id: number; deta
         );
       })}
       {items.length ? <h2 className="mt-4 px-1 font-display text-[19px] font-semibold tracking-[-0.02em]">Rotinas de cada serviço</h2> : null}
-      {items.map((i) => {
+      {items.filter((i) => !removed.has(i.id)).map((i) => {
         const pj = tracks.find((t) => t.project.contractItemId === i.id);
         return (
           <section key={i.id} className="overflow-hidden rounded-card bg-surface shadow-surface">
