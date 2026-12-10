@@ -33,7 +33,11 @@ describe('ICP', () => {
     await actAs(LUIZ);
     const horizonte = await accountIdByName('Horizonte Estúdio');
     const { versionId } = await openIcpDraft(horizonte, 'Entrar indústria, tirar varejo');
-    await saveIcpDraft(versionId!, { ...empty, criteria: { segmento: { incluir: 'Indústria de embalagens, Serviços profissionais', excluir: 'Varejo' }, cargo: { incluir: 'Diretor comercial' } } });
+    const criteria = { segmento: { incluir: 'Indústria de embalagens, Serviços profissionais', excluir: 'Varejo' }, cargo: { incluir: 'dir. comercial' } };
+    // Valor fora das listas só entra com confirmação; apelido ("Dir. Comercial") casa sozinho.
+    const asked = await saveIcpDraft(versionId!, { ...empty, criteria });
+    expect(asked).toMatchObject({ ok: false, missing: [{ key: 'segmento:Indústria de embalagens' }, { key: 'segmento:Varejo' }] });
+    expect(await saveIcpDraft(versionId!, { ...empty, criteria, createMissing: ['segmento:Indústria de embalagens', 'segmento:Varejo'] })).toEqual({ ok: true });
     const contactId = await contactOf(horizonte);
     expect(await approveIcp(versionId!, { contactId, approvedOn: '2026-12-01', effectiveOn: '2026-12-02', evidenceUrl: 'https://exemplo.com/email' })).toEqual({ ok: true });
     const history = await icpHistory(horizonte);
@@ -49,9 +53,9 @@ describe('ICP', () => {
     const horizonte = await accountIdByName('Horizonte Estúdio');
     const { versionId } = await openIcpDraft(horizonte, 'Exemplos novos');
     const examples = { entra: 'Metalúrgica Exemplo; mesmo perfil dos melhores clientes\n12.345.678/0001-95; indicada pelo cliente', fica_fora: 'Varejo Qualquer; já é cliente\nmetalúrgica exemplo; repetida, ignora' };
-    expect(await saveIcpDraft(versionId!, { ...empty, criteria: { segmento: { incluir: 'Software' } }, examples })).toEqual({ ok: true });
+    expect(await saveIcpDraft(versionId!, { ...empty, criteria: { segmento: { incluir: 'Software para empresas' } }, examples })).toEqual({ ok: true });
     // Salvar de novo com o mesmo texto não duplica nada.
-    expect(await saveIcpDraft(versionId!, { ...empty, criteria: { segmento: { incluir: 'Software' } }, examples })).toEqual({ ok: true });
+    expect(await saveIcpDraft(versionId!, { ...empty, criteria: { segmento: { incluir: 'Software para empresas' } }, examples })).toEqual({ ok: true });
     const [draft] = await icpHistory(horizonte);
     expect(draft.examples).toEqual([
       { verdict: 'entra', name: 'Metalúrgica Exemplo', cnpj: null, reason: 'mesmo perfil dos melhores clientes' },
@@ -59,7 +63,7 @@ describe('ICP', () => {
       { verdict: 'fica_fora', name: 'Varejo Qualquer', cnpj: null, reason: 'já é cliente' },
     ]);
     // Salvar sem mexer nos exemplos mantém os que estão lá.
-    await saveIcpDraft(versionId!, { ...empty, criteria: { segmento: { incluir: 'Software' } } });
+    await saveIcpDraft(versionId!, { ...empty, criteria: { segmento: { incluir: 'Software para empresas' } } });
     expect((await icpHistory(horizonte))[0].examples).toHaveLength(3);
     await approveIcp(versionId!, { contactId: await contactOf(horizonte), approvedOn: '2026-12-01', effectiveOn: '2026-12-01', evidenceUrl: '' });
     const next = await openIcpDraft(horizonte, 'Próxima');
