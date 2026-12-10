@@ -35,6 +35,22 @@ export function repeatLabel(st: EditorStep) {
   if (st.cadence === 'apos_primeira_entrega') return `${days(st.delayDays)} depois da primeira parcial`;
   return `depois de ${days(st.delayDays)}`;
 }
+/** Onde o ciclo começa e termina (índices), pelo primeiro "repetir". */
+export function cycleOf(steps: EditorStep[]) {
+  const end = steps.findIndex((st) => st.kind === 'repetir');
+  if (end < 0) return null;
+  const start = Math.max(0, steps.findIndex((st) => st.id === steps[end].jumpToStepId));
+  return { start, end, label: repeatLabel(steps[end]) };
+}
+
+/** Uma frase dizendo o que acontece uma vez e o que se repete. */
+export function cycleSentence(steps: EditorStep[]) {
+  const c = cycleOf(steps);
+  if (!steps.length) return null;
+  if (!c) return 'Esta rotina roda uma vez, do primeiro ao último passo. Para repetir um trecho, adicione um passo Repetir no fim e escolha para qual passo ele volta.';
+  const once = c.start === 0 ? '' : c.start === 1 ? 'O passo 1 acontece uma vez. ' : `Os passos 1 a ${c.start} acontecem uma vez. `;
+  return `${once}Do passo ${c.start + 1} ao ${c.end} é o ciclo, que se repete ${c.label}.`;
+}
 export type Option = { id: number; name: string };
 export type Result = { ok: true } | { ok: false; error: string };
 export type Run = (action: () => Promise<Result>) => void;

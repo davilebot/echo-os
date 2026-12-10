@@ -10,7 +10,7 @@ import { useToast } from '@/components/toast';
 import { Badge, SegmentedControl } from '@/components/ui';
 import { shortDate } from '@/lib/format';
 import { RoutineCanvas } from './RoutineCanvas';
-import { days, repeatLabel, Inserter, previewDates, StepForm, type EditorStep, type Option, type Result, type Run } from './routine-parts';
+import { cycleOf, cycleSentence, days, repeatLabel, Inserter, previewDates, StepForm, type EditorStep, type Option, type Result, type Run } from './routine-parts';
 
 export type { EditorStep } from './routine-parts';
 
@@ -72,6 +72,12 @@ export function RoutineEditor({ routine, steps, types, people }: { routine: { id
         ) : null}
         <SegmentedControl label="Vista da rotina" value={mode} onChange={choose} options={[{ value: 'canvas', label: 'Canvas' }, { value: 'lista', label: 'Lista' }]} />
       </div>
+      {cycleSentence(steps) ? (
+        <p className="-mt-2 flex items-start gap-2 text-[13px] leading-relaxed text-fg-2">
+          <Icon name="relogio" className="mt-0.5 size-4 shrink-0 text-blue" />
+          {cycleSentence(steps)}
+        </p>
+      ) : null}
       {mode === 'canvas' ? (
         <RoutineCanvas routineId={routine.id} steps={steps} types={types} people={people} who={who} run={run} />
       ) : (
@@ -88,6 +94,7 @@ function RoutineList({ routine, steps, types, people, who, run }: { routine: { i
     return i < 0 ? null : `passo ${i + 1}`;
   };
   const preview = previewDates(steps);
+  const cycle = cycleOf(steps);
 
   return (
     <div className={cx('grid grid-cols-[minmax(0,1fr)] gap-8 lg:grid-cols-[minmax(0,1fr)_300px]')}>
@@ -108,6 +115,8 @@ function RoutineList({ routine, steps, types, people, who, run }: { routine: { i
           const prev = i === 0 ? 'da assinatura' : 'do passo anterior';
           return (
             <div key={st.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)]">
+              {cycle && i === 0 && cycle.start > 0 ? <p className="caps mt-6 text-center">Uma vez, no começo</p> : null}
+              {cycle && i === cycle.start ? <p className="caps mt-6 text-center !text-blue">Ciclo, repete {cycle.label}</p> : null}
               <Connector>{st.kind === 'repetir' ? null : st.parallel ? `em paralelo, ${days(st.delayDays)} depois do mesmo ponto` : st.delayDays === 0 ? `no mesmo dia ${prev}` : `${days(st.delayDays)} depois ${prev}`}</Connector>
               <section className={cx('rounded-card bg-surface shadow-surface', open && 'ring-2 ring-accent-mark', st.kind === 'decisao' && 'border-l-4 border-lilac', st.kind === 'repetir' && 'border-l-4 border-blue-mark')}>
                 <div className="flex items-center gap-3 px-4 py-3">

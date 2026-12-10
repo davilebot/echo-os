@@ -38,7 +38,7 @@ import { deliveryContext } from '@/lib/deliveries';
 import { getMe } from '@/lib/session';
 import { taskOptions, type Options } from '@/lib/tasks';
 
-export type ActivityItem = { id: string; kind: 'comentario' | 'mudanca'; who: string | null; at: string; text: string };
+export type ActivityItem = { id: string; kind: 'comentario' | 'mudanca'; who: string | null; at: string; text: string; /** Comentário de quem está vendo: pode apagar. */ commentId?: number };
 
 export type TaskDetail = {
   id: number;
@@ -51,7 +51,7 @@ export type TaskDetail = {
   assigneeId: number | null;
   dueOn: string | null;
   answer: 'sim' | 'nao' | null;
-  routine: { name: string; step: number; total: number; kind: 'passo' | 'decisao' | 'repetir'; question: string } | null;
+  routine: { name: string; step: number; total: number; kind: 'passo' | 'decisao' | 'repetir'; question: string; yes: string | null; no: string | null } | null;
   startOn: string | null;
   origin: string;
   project: { id: number; name: string };
@@ -162,7 +162,7 @@ export async function getTaskDetail(taskId: number): Promise<TaskDetail | null> 
       .leftJoin(icpVersions, eq(icpVersions.id, deliveries.icpVersionId))
       .where(eq(deliveries.taskId, taskId))
       .orderBy(asc(deliveries.deliveredOn)),
-    db.select({ id: comments.id, body: comments.body, at: comments.createdAt, who: people.name }).from(comments).leftJoin(people, eq(people.id, comments.authorId)).where(and(eq(comments.entityType, 'tarefa'), eq(comments.entityId, taskId))),
+    db.select({ id: comments.id, body: comments.body, at: comments.createdAt, who: people.name, authorId: comments.authorId }).from(comments).leftJoin(people, eq(people.id, comments.authorId)).where(and(eq(comments.entityType, 'tarefa'), eq(comments.entityId, taskId))),
     db.select({ id: auditLog.id, field: auditLog.field, after: auditLog.after, at: auditLog.at, who: people.name }).from(auditLog).leftJoin(people, eq(people.id, auditLog.actorId)).where(and(eq(auditLog.entityType, 'tarefa'), eq(auditLog.entityId, taskId))).orderBy(desc(auditLog.at)).limit(40),
     db.select({ type: mentions.sourceType, id: mentions.sourceId }).from(mentions).where(and(eq(mentions.targetType, 'tarefa'), eq(mentions.targetId, taskId))),
     taskOptions(),
@@ -205,7 +205,7 @@ export async function getTaskDetail(taskId: number): Promise<TaskDetail | null> 
 
   const nameOf = (id: unknown, list: Array<{ id: number; name: string }>) => list.find((x) => x.id === Number(id))?.name ?? null;
   const activity: ActivityItem[] = [
-    ...notes.map((c) => ({ id: `c${c.id}`, kind: 'comentario' as const, who: c.who, at: c.at.toISOString(), text: c.body })),
+    ...notes.map((c) => ({ id: `c${c.id}`, kind: 'comentario' as const, who: c.who, at: c.at.toISOString(), text: c.body, commentId: c.authorId === me.id ? c.id : undefined })),
     ...changes.map((a) => {
       let detail = '';
       if (a.field === 'status') detail = nameOf(a.after, options.statuses) ?? '';
@@ -231,7 +231,7 @@ export async function getTaskDetail(taskId: number): Promise<TaskDetail | null> 
     assigneeId: t.assigneeId,
     dueOn: t.dueOn,
     answer: t.answer ?? null,
-    routine: row.routineId ? { name: row.routineName!, step: row.stepPosition! + 1, total: (await db.select({ n: sql<number>`count(*)::int` }).from(templateSteps).where(eq(templateSteps.templateId, row.routineId)))[0].n, kind: row.stepKind!, question: row.stepTitle! } : null,
+    routine: row.routineId ? await routineInfo(row.routineId, t.templateStepId!, row.routineName!) : null,
     startOn: t.startOn,
     origin: t.origin,
     project: { id: t.projectId, name: row.projectName },
@@ -261,5 +261,22 @@ export async function getTaskDetail(taskId: number): Promise<TaskDetail | null> 
     mentionedIn: [...pageRows.map((p) => ({ type: 'pagina', ...p })), ...taskRows.map((p) => ({ type: 'tarefa', ...p }))],
     activity,
     options,
+  };
+}
+
+/** Onde a tarefa está na rotina e, numa decisão, para onde vai cada resposta. */
+async function routineInfo(routineId: number, stepId: number, name: string) {
+  const steps = await db.select({ id: templateSteps.id, kind: templateSteps.kind, title: templateSteps.title, jumpTo: templateSteps.jumpToStepId }).from(templateSteps).where(eq(templateSteps.templateId, routineId)).orderBy(asc(templateSteps.position));
+  const i = steps.findIndex((st) => st.id === stepId);
+  const st = steps[i];
+  const label = (x: (typeof steps)[number] | undefined) => (!x ? 'encerra a rotina' : x.kind === 'repetir' ? 'abre o próximo ciclo' : x.title);
+  return {
+    name,
+    step: i + 1,
+    total: steps.length,
+    kind: st.kind,
+    question: st.title,
+    yes: st.kind === 'decisao' ? label(steps[i + 1]) : null,
+    no: st.kind === 'decisao' ? label(steps.find((x) => x.id === st.jumpTo)) : null,
   };
 }

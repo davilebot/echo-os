@@ -4,24 +4,25 @@ import { MonthPicker } from '@/components/finance/MonthPicker';
 import { NewEntryButton } from '@/components/finance/FinanceProvider';
 import { Badge, Card, EmptyState } from '@/components/ui';
 import { listEntries, monthEnd, monthStart, parseMonth, type EntryRow, prepareFinance } from '@/lib/finance';
-import { money } from '@/lib/format';
+import { addDays, money } from '@/lib/format';
 
 export const metadata = { title: 'Receber' };
 
 /**
- * Quem deve e quanto. As cobranças do mês (por competência) agrupadas por
- * cliente, com cobrado, recebido e em aberto lado a lado. Atrasos de meses
- * anteriores aparecem no topo para não sumirem quando o mês vira.
+ * Quem deve e quanto. As cobranças que vencem no mês agrupadas por cliente,
+ * com cobrado, recebido e em aberto lado a lado. O que venceu em meses
+ * anteriores e segue em aberto aparece no topo para não sumir quando o mês vira.
  */
 export default async function ReceberPage({ searchParams }: { searchParams: Promise<{ mes?: string }> }) {
   await prepareFinance();
   const month = parseMonth((await searchParams).mes);
   const [rows, older] = await Promise.all([
-    listEntries({ kind: 'receita', from: monthStart(month), to: monthEnd(month), by: 'competencia' }),
-    listEntries({ kind: 'receita', to: monthStart(month), by: 'competencia' }),
+    listEntries({ kind: 'receita', from: monthStart(month), to: monthEnd(month) }),
+    // Por vencimento: uma cobrança de novembro que vence em dezembro é de dezembro para quem cobra.
+    listEntries({ kind: 'receita', to: addDays(monthStart(month), -1) }),
   ]);
   const live = rows.filter((r) => r.status !== 'cancelado');
-  const late = older.filter((r) => r.openCents > 0 && r.accrualMonth < monthStart(month));
+  const late = older.filter((r) => r.status === 'vencido');
   const billed = live.reduce((s, r) => s + r.amountCents, 0);
   const got = live.reduce((s, r) => s + r.paidCents, 0);
   const openSum = live.reduce((s, r) => s + r.openCents, 0);
@@ -49,7 +50,7 @@ export default async function ReceberPage({ searchParams }: { searchParams: Prom
       </section>
 
       {late.length ? (
-        <Card title="Atrasados de meses anteriores" padded={false} actions={<Badge tone="red">{money(late.reduce((s, r) => s + r.openCents, 0))}</Badge>}>
+        <Card title="Vencidos em meses anteriores" padded={false} actions={<Badge tone="red">{money(late.reduce((s, r) => s + r.openCents, 0))}</Badge>}>
           <div className="p-2">
             {late.map((e) => (
               <EntryLine key={e.id} entry={e} amount="open" />
@@ -83,7 +84,7 @@ export default async function ReceberPage({ searchParams }: { searchParams: Prom
           })}
         </div>
       ) : (
-        <EmptyState icon="dinheiro" title="Nenhuma cobrança neste mês" description="As mensalidades dos contratos ativos aparecem aqui sozinhas no começo de cada mês. Receitas avulsas você lança no botão acima." />
+        <EmptyState icon="dinheiro" title="Nenhuma cobrança vence neste mês" description="As mensalidades dos contratos ativos aparecem aqui sozinhas no começo de cada mês. Receitas avulsas você lança no botão acima." />
       )}
     </div>
   );

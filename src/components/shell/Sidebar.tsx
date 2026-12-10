@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { Fragment } from 'react';
 
 import { logout } from '@/app/actions';
 import { cx } from '@/components/cx';
@@ -10,6 +11,9 @@ import { Kbd } from '@/components/ui';
 import { initials } from '@/lib/format';
 import { openCommandPalette } from './CommandPalette';
 import { ThemeChoice } from './ThemeChoice';
+
+/** Onde as telas do Conhecimento põem a árvore delas, dentro da barra lateral. */
+export const KNOWLEDGE_SLOT = 'barra-conhecimento';
 
 export type ShellProps = {
   me: { name: string; roleName: string };
@@ -30,7 +34,7 @@ export const MAIN: Array<{ href: string; label: string; icon: IconName; count?: 
 
 function NavLink({ href, label, icon, count, hot }: { href: string; label: string; icon?: IconName; count?: number; hot?: boolean }) {
   const pathname = usePathname();
-  const active = pathname === href || (href !== '/inicio' && pathname.startsWith(`${href}/`)) || (href === '/clientes' && pathname.startsWith('/contratos'));
+  const active = pathname === href || (href !== '/inicio' && pathname.startsWith(`${href}/`)) || (href === '/clientes' && pathname.startsWith('/contratos')) || (href === '/conhecimento' && pathname.startsWith('/paginas/'));
   return (
     <Link
       href={href}
@@ -74,7 +78,11 @@ export function Sidebar({ me, inbox, myTasks, settings }: ShellProps) {
       <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1">
         <nav aria-label="Principal" className="grid gap-1">
           {MAIN.filter((item) => !item.diretoria || settings).map((item) => (
-            <NavLink key={item.href} {...item} count={item.count ? counts[item.count] : undefined} hot={item.count === 'inbox'} />
+            <Fragment key={item.href}>
+              <NavLink {...item} count={item.count ? counts[item.count] : undefined} hot={item.count === 'inbox'} />
+              {/* A árvore do Conhecimento entra aqui, embaixo do item, quando a tela do Conhecimento está aberta. */}
+              {item.href === '/conhecimento' ? <div id={KNOWLEDGE_SLOT} className="empty:hidden" /> : null}
+            </Fragment>
           ))}
         </nav>
       </div>

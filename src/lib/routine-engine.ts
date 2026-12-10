@@ -6,6 +6,7 @@ import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 
 import * as s from '@/db/schema';
+import { todayISO, workday } from '@/lib/format';
 
 type DB = PostgresJsDatabase<typeof s>;
 type Step = typeof s.templateSteps.$inferSelect;
@@ -55,7 +56,7 @@ async function generateFrom(db: DB, project: typeof s.projects.$inferSelect, ste
   for (let i = startIndex; i < steps.length; i++) {
     const step = steps[i];
     if (step.kind === 'repetir') break;
-    const due = addDays(date, step.delayDays);
+    const due = workday(addDays(date, step.delayDays));
     const typeId = step.kind === 'decisao' ? decision ?? step.taskTypeId : step.taskTypeId;
     if (!typeId) throw new Error(`Passo sem tipo: ${step.title}`);
     const [task] = await db
@@ -212,7 +213,7 @@ export async function provisionItem(db: DB, itemId: number, actorId: number, own
   if (!row) throw new Error('Item não encontrado.');
   const routines = await db.select().from(s.projectTemplates).where(eq(s.projectTemplates.serviceId, row.service.id)).orderBy(asc(s.projectTemplates.audience));
   const spaceId = row.service.spaceId ?? (await db.select({ id: s.spaces.id }).from(s.spaces).orderBy(asc(s.spaces.position)).limit(1))[0].id;
-  const startOn = row.item.startOn ?? row.contract.startOn ?? new Date().toISOString().slice(0, 10);
+  const startOn = row.item.startOn ?? row.contract.startOn ?? todayISO();
   const [project] = await db
     .insert(s.projects)
     .values({ spaceId, name: `${row.service.shortName} · ${row.org.tradeName}`, accountId: row.account.id, contractItemId: itemId, ownerId: ownerId ?? row.account.ownerId, startOn })

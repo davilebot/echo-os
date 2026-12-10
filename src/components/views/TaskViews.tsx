@@ -4,12 +4,12 @@ import { DndContext, PointerSensor, useDraggable, useDroppable, useSensor, useSe
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useMemo, useOptimistic, useState, useTransition } from 'react';
 
-import { createTask, moveTask, updateTask } from '@/app/(app)/task-actions';
+import { completeTask, createTask, moveTask, updateTask } from '@/app/(app)/task-actions';
 import { cx } from '@/components/cx';
 import { Icon, type IconName } from '@/components/icons';
 import { useToast } from '@/components/toast';
-import { Badge } from '@/components/ui';
-import { addDays, daysBetween, dueLabel, initials, shortDate, todayISO } from '@/lib/format';
+import { Badge, Select } from '@/components/ui';
+import { addDays, daysBetween, dueLabel, initials, isFullDate, shiftedNote, shortDate, todayISO } from '@/lib/format';
 import type { Options, TaskRow } from '@/lib/tasks';
 
 export type ViewKind = 'quadro' | 'lista' | 'tabela' | 'calendario' | 'linha';
@@ -113,7 +113,7 @@ function BoardColumn({ status, tasks, showAccount, onOpen, projectId }: { status
   const [title, setTitle] = useState('');
   const toast = useToast();
   return (
-    <section ref={setNodeRef} aria-label={status.name} className={cx('flex w-[284px] shrink-0 flex-col rounded-card bg-fill-soft p-1.5 transition-colors', isOver && 'bg-accent-soft ring-1 ring-accent-mark/40')}>
+    <section ref={setNodeRef} aria-label={status.name} className={cx('flex min-w-[248px] flex-1 flex-col rounded-card bg-fill-soft p-1.5 transition-colors', isOver && 'bg-accent-soft ring-1 ring-accent-mark/40')}>
       <header className="flex items-center gap-2 px-2 pt-1.5 pb-2.5">
         <span className={cx('size-2 rounded-full', CATEGORY_DOT[status.category])} />
         <b className="text-[13px] font-semibold">{status.name}</b>
@@ -147,12 +147,13 @@ function BoardColumn({ status, tasks, showAccount, onOpen, projectId }: { status
   );
 }
 
-function Board({ rows, options, showAccount, onOpen, projectId, hideDone }: ViewProps) {
+function Board({ rows, options, showAccount, onOpen, projectId }: ViewProps) {
   const toast = useToast();
   const [, startTransition] = useTransition();
   const [optimistic, apply] = useOptimistic(rows, (state, move: { id: number; statusId: number }) => state.map((t) => (t.id === move.id ? { ...t, statusId: move.statusId } : t)));
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
-  const columns = options.statuses.filter((s) => !(hideDone && (s.category === 'cancelado' || s.category === 'concluido')) || optimistic.some((t) => t.statusId === s.id && s.category === 'concluido'));
+  // A coluna Concluída fica sempre: é onde se arrasta para concluir, mesmo com as concluídas ocultas.
+  const columns = options.statuses.filter((s) => s.category !== 'cancelado');
   const onDragEnd = (event: DragEndEvent) => {
     const over = event.over?.id;
     if (!over) return;
@@ -188,17 +189,54 @@ function groupByDue(rows: TaskRow[]) {
   const groups: Array<{ key: string; title: string; tone?: 'red'; rows: TaskRow[] }> = [
     { key: 'late', title: 'Atrasadas', tone: 'red', rows: [] },
     { key: 'today', title: 'Hoje', rows: [] },
+    { key: 'blocked', title: 'Bloqueadas', rows: [] },
     { key: 'week', title: 'Próximos 7 dias', rows: [] },
     { key: 'later', title: 'Depois', rows: [] },
     { key: 'none', title: 'Sem prazo', rows: [] },
     { key: 'done', title: 'Concluídas', rows: [] },
   ];
   for (const t of rows) {
-    const g = t.done ? 'done' : !t.due ? 'none' : t.due < today ? 'late' : t.due === today ? 'today' : t.due <= week ? 'week' : 'later';
+    // Como no Início: bloqueio espera alguém de fora, então não conta como atraso de quem faz.
+    const g = t.done ? 'done' : t.blocked ? 'blocked' : !t.due ? 'none' : t.due < today ? 'late' : t.due === today ? 'today' : t.due <= week ? 'week' : 'later';
     groups.find((x) => x.key === g)!.rows.push(t);
   }
   for (const g of groups) g.rows.sort((a, b) => (a.due ?? '9').localeCompare(b.due ?? '9') || b.priorityRank - a.priorityRank);
   return groups.filter((g) => g.rows.length);
+}
+
+/** Círculo de concluir na lista: marcar feito sem abrir a tarefa. Item obrigatório ou decisão abrem a tarefa com o aviso. */
+function CompleteToggle({ task }: { task: TaskRow }) {
+  const toast = useToast();
+  const [pending, start] = useTransition();
+  const [checked, setChecked] = useState(false);
+  const done = task.done || checked;
+  return (
+    <button
+      type="button"
+      disabled={done || pending}
+      aria-label={done ? 'Concluída' : `Concluir ${task.title}`}
+      title={done ? task.status : 'Concluir'}
+      onClick={() =>
+        start(async () => {
+          setChecked(true);
+          const result = await completeTask(task.id);
+          if (result.ok) return toast('Tarefa concluída');
+          setChecked(false);
+          toast(result.error);
+        })
+      }
+      className="group/check ml-1.5 grid size-9 shrink-0 cursor-pointer place-items-center rounded-full disabled:cursor-default"
+    >
+      <span
+        className={cx(
+          'grid size-[18px] place-items-center rounded-full ring-[1.5px] transition-[background-color,box-shadow,transform] duration-150 ease-out group-active/check:scale-90',
+          done ? 'bg-ok text-white ring-ok' : task.category === 'em_andamento' ? 'text-transparent ring-blue-mark group-hover/check:text-blue-mark' : 'text-transparent ring-fg-4 group-hover/check:text-fg-3 group-hover/check:ring-fg-3',
+        )}
+      >
+        <Icon name="hoje" className="size-3" />
+      </span>
+    </button>
+  );
 }
 
 function List({ rows, showAccount, onOpen }: ViewProps) {
@@ -213,9 +251,9 @@ function List({ rows, showAccount, onOpen }: ViewProps) {
           </div>
           <ul className="p-2">
             {group.rows.map((task) => (
-              <li key={task.id}>
-                <button type="button" onClick={() => onOpen(task.id)} className="group grid w-full cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-4 rounded-inner px-3.5 py-3 text-left hover:bg-hover md:grid-cols-[auto_minmax(0,1fr)_130px_150px_auto]">
-                  <span className={cx('size-2 rounded-full', CATEGORY_DOT[task.category])} title={task.status} />
+              <li key={task.id} className="flex items-center rounded-inner hover:bg-hover">
+                <CompleteToggle task={task} />
+                <button type="button" onClick={() => onOpen(task.id)} className="group grid min-w-0 flex-1 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-4 py-3 pr-3.5 pl-1 text-left md:grid-cols-[minmax(0,1fr)_130px_150px_auto]">
                   <span className="grid min-w-0 gap-0.5">
                     <span className={cx('truncate text-[14px] font-medium', task.done && 'text-fg-3 line-through decoration-fg-4')}>{task.title}</span>
                     <TaskMeta task={task} showAccount={showAccount} />
@@ -263,6 +301,7 @@ function Table({ rows, options, showAccount, onOpen }: ViewProps) {
   const save = async (id: number, field: Parameters<typeof updateTask>[1], value: string | number | null) => {
     const result = await updateTask(id, field, value);
     if (!result.ok) toast(result.error);
+    else if (result.moved) toast(shiftedNote(result.moved));
   };
   const th = (key: typeof sort.key | null, label: string, className = '') => (
     <th className={cx('px-2 py-2 text-left text-[11px] font-medium tracking-[0.08em] text-fg-3 uppercase', className)}>
@@ -308,7 +347,7 @@ function Table({ rows, options, showAccount, onOpen }: ViewProps) {
                 <CellSelect label="Responsável" value={t.assigneeId} options={options.people} onChange={(v) => save(t.id, 'assigneeId', v)} />
               </td>
               <td className="border-t border-line-soft px-1">
-                <input type="date" aria-label="Prazo" defaultValue={t.dueOn ?? ''} onChange={(e) => save(t.id, 'dueOn', e.target.value || null)} className="h-8 rounded-[7px] bg-transparent px-2 text-[13px] tabular-nums hover:bg-fill-soft focus:bg-surface focus:ring-1 focus:ring-brand-600" />
+                <input type="date" aria-label="Prazo" defaultValue={t.dueOn ?? ''} onChange={(e) => (!e.target.value || isFullDate(e.target.value)) && save(t.id, 'dueOn', e.target.value || null)} className="h-8 rounded-[7px] bg-transparent px-2 text-[13px] tabular-nums hover:bg-fill-soft focus:bg-surface focus:ring-1 focus:ring-brand-600" />
               </td>
               <td className="border-t border-line-soft px-1">
                 <CellSelect label="Prioridade" value={options.priorities.find((p) => p.name === t.priority)?.id ?? null} options={options.priorities} onChange={(v) => save(t.id, 'priorityId', v)} />
@@ -372,6 +411,7 @@ function Calendar({ rows, onOpen }: ViewProps) {
       apply({ id: task.id, due });
       const result = await updateTask(task.id, 'dueOn', due);
       if (!result.ok) toast(result.error);
+      else if (result.moved) toast(shiftedNote(result.moved));
     });
   };
   return (
@@ -464,11 +504,30 @@ function Timeline({ rows, onOpen, showAccount }: ViewProps) {
 
 type ViewProps = { rows: TaskRow[]; options: Options; showAccount: boolean; onOpen: (id: number) => void; projectId?: number; hideDone?: boolean };
 
+/** Filtros das visões, no padrão das ferramentas de gestão: cada um lê da tarefa um par [valor, rótulo]. */
+type FilterKey = 'responsavel' | 'status' | 'prioridade' | 'prazo' | 'cliente' | 'tipo';
+const DUE_ORDER = ['atrasada', 'hoje', 'semana', 'depois', 'sem'];
+function dueBucket(t: TaskRow, today: string): [string, string] {
+  if (!t.due) return ['sem', 'Sem prazo'];
+  if (!t.done && t.due < today) return ['atrasada', 'Atrasadas'];
+  if (t.due === today) return ['hoje', 'Vencem hoje'];
+  if (t.due <= addDays(today, 7)) return ['semana', 'Próximos 7 dias'];
+  return ['depois', 'Mais adiante'];
+}
+const FILTERS: Array<{ key: FilterKey; label: string; pick: (t: TaskRow, today: string) => [string, string]; sort?: boolean }> = [
+  { key: 'responsavel', label: 'Responsável', pick: (t) => (t.assigneeId ? [String(t.assigneeId), t.assignee ?? ''] : ['0', 'Sem responsável']), sort: true },
+  { key: 'status', label: 'Status', pick: (t) => [String(t.statusId), t.status] },
+  { key: 'prioridade', label: 'Prioridade', pick: (t) => (t.priority ? [t.priority, t.priority] : ['0', 'Sem prioridade']) },
+  { key: 'prazo', label: 'Prazo', pick: dueBucket },
+  { key: 'cliente', label: 'Cliente', pick: (t) => (t.accountId ? [String(t.accountId), t.account ?? ''] : ['0', 'Interno']), sort: true },
+  { key: 'tipo', label: 'Tipo', pick: (t) => [String(t.typeId), t.type], sort: true },
+];
+
 export function TaskViews({ rows, options, showAccount = true, projectId, defaultView = 'quadro', storageKey }: { rows: TaskRow[]; options: Options; showAccount?: boolean; projectId?: number; defaultView?: ViewKind; storageKey: string }) {
   const onOpen = useOpenTask();
   const [view, setView] = useState<ViewKind>(defaultView);
   const [query, setQuery] = useState('');
-  const [who, setWho] = useState<number | 'all'>('all');
+  const [picked, setPicked] = useState<Partial<Record<FilterKey, string>>>({});
   const [hideDone, setHideDone] = useState(true);
 
   useEffect(() => {
@@ -476,16 +535,26 @@ export function TaskViews({ rows, options, showAccount = true, projectId, defaul
       const saved = JSON.parse(localStorage.getItem(`echoos:view:${storageKey}`) ?? 'null');
       if (saved?.view) setView(saved.view);
       if (typeof saved?.hideDone === 'boolean') setHideDone(saved.hideDone);
+      if (saved?.picked) setPicked(saved.picked);
     } catch {}
   }, [storageKey]);
   useEffect(() => {
     try {
-      localStorage.setItem(`echoos:view:${storageKey}`, JSON.stringify({ view, hideDone }));
+      localStorage.setItem(`echoos:view:${storageKey}`, JSON.stringify({ view, hideDone, picked }));
     } catch {}
-  }, [view, hideDone, storageKey]);
+  }, [view, hideDone, picked, storageKey]);
 
-  const people = [...new Map(rows.filter((r) => r.assigneeId).map((r) => [r.assigneeId!, r.assignee!])).entries()];
-  const filtered = rows.filter((t) => (!hideDone || !t.done || view === 'calendario') && (who === 'all' || t.assigneeId === who) && (!query || `${t.title} ${t.account ?? ''} ${t.project}`.toLowerCase().includes(query.toLowerCase())));
+  const today = todayISO();
+  const filters = FILTERS.filter((f) => showAccount || f.key !== 'cliente').map((f) => {
+    const seen = new Map(rows.map((t) => f.pick(t, today)));
+    const values = [...seen.entries()];
+    if (f.sort) values.sort((a, b) => a[1].localeCompare(b[1]));
+    if (f.key === 'prazo') values.sort((a, b) => DUE_ORDER.indexOf(a[0]) - DUE_ORDER.indexOf(b[0]));
+    return { ...f, values };
+  });
+  // Um filtro guardado cujo valor sumiu da lista é ignorado, para nada ficar escondido sem aviso.
+  const active = filters.filter((f) => picked[f.key] && f.values.some(([v]) => v === picked[f.key]));
+  const filtered = rows.filter((t) => (!hideDone || !t.done || view === 'calendario') && active.every((f) => f.pick(t, today)[0] === picked[f.key]) && (!query || `${t.title} ${t.account ?? ''} ${t.project}`.toLowerCase().includes(query.toLowerCase())));
   const props: ViewProps = { rows: filtered, options, showAccount, onOpen, projectId, hideDone };
 
   return (
@@ -504,13 +573,18 @@ export function TaskViews({ rows, options, showAccount = true, projectId, defaul
             <Icon name="busca" className="size-3.5 text-fg-4" />
             <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filtrar" aria-label="Filtrar tarefas" className="w-28 bg-transparent text-[12.5px] outline-none placeholder:text-fg-4" />
           </label>
-          {people.length > 1 ? (
-            <select aria-label="Responsável" value={who} onChange={(e) => setWho(e.target.value === 'all' ? 'all' : Number(e.target.value))} className="h-8 cursor-pointer rounded-ctl bg-surface px-2.5 text-[12.5px] text-fg-2 shadow-xs ring-1 ring-line">
-              <option value="all">Todos</option>
-              {people.map(([id, name]) => (
-                <option key={id} value={id}>{name}</option>
+          {filters.filter((f) => f.values.length > 1 || picked[f.key]).map((f) => (
+            <Select key={f.key} aria-label={f.label} value={picked[f.key] ?? ''} onChange={(e) => setPicked((p) => ({ ...p, [f.key]: e.target.value || undefined }))} className={cx('h-8 !w-auto max-w-[168px] !text-[12.5px]', picked[f.key] && 'ring-fg-4')}>
+              <option value="">{f.label}</option>
+              {f.values.map(([value, label]) => (
+                <option key={value} value={value}>{label}</option>
               ))}
-            </select>
+            </Select>
+          ))}
+          {active.length ? (
+            <button type="button" onClick={() => setPicked({})} className="h-8 cursor-pointer rounded-ctl px-2.5 text-[12.5px] font-medium text-fg-3 hover:bg-fill-soft hover:text-fg">
+              Limpar
+            </button>
           ) : null}
           <button type="button" aria-pressed={!hideDone} onClick={() => setHideDone((v) => !v)} className={cx('h-8 cursor-pointer rounded-ctl px-2.5 text-[12.5px] font-medium', hideDone ? 'text-fg-3 hover:bg-fill-soft' : 'bg-fill text-fg')}>
             {hideDone ? 'Mostrar concluídas' : 'Ocultar concluídas'}

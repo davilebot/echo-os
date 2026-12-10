@@ -7,6 +7,7 @@ import { importSkill, importSkillFromUrl } from '@/app/(app)/knowledge-actions';
 import { Label, Sheet, field } from '@/components/clients/ClientForms';
 import { useToast } from '@/components/toast';
 import { Button } from '@/components/ui';
+import { onForm } from '@/components/form-submit';
 
 /** Importar uma skill pelo link (GitHub ou Hugging Face) ou por arquivo (.md ou .zip). Abre a página criada. */
 export function ImportSkill() {
@@ -31,7 +32,7 @@ export function ImportSkill() {
       <Button variant="secondary" capsule onClick={() => setOpen(true)}>Importar skill</Button>
       {open ? (
         <Sheet title="Importar skill" onClose={() => setOpen(false)}>
-          <form className="grid gap-5" action={(form) => start(async () => finish(await importSkillFromUrl(String(form.get('url') ?? ''))))}>
+          <form className="grid gap-5" onSubmit={onForm((form) => start(async () => finish(await importSkillFromUrl(String(form.get('url') ?? '')))))}>
             <Label text="Link da skill ou do repositório de skills no GitHub ou no Hugging Face">
               <input name="url" type="url" required autoFocus placeholder="https://github.com/dono/repositorio/tree/main/skills/minha-skill" className={field} />
             </Label>

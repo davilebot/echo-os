@@ -21,6 +21,9 @@ test('gestor revisa o ICP, o cliente aprova e o histórico mostra a mudança', a
   const novo = `Indústria ${test.info().project.name}`;
   await segmentoBuscar.fill(`${await segmentoBuscar.inputValue()}, ${novo}`);
   await editor.getByRole('button', { name: 'Salvar rascunho' }).click();
+  // Valor fora das listas: o sistema pergunta antes de cadastrar.
+  await expect(editor.getByRole('alert')).toContainText(novo);
+  await editor.getByRole('button', { name: 'Cadastrar e salvar' }).click();
   await expect(editor).toBeHidden();
 
   await page.getByRole('button', { name: 'Registrar aprovação' }).click();

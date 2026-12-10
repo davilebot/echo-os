@@ -33,8 +33,22 @@
     {
       "idx": 4,
       "version": "7",
-      "when": 1796838891175,
-      "tag": "0004_asaas",
+      "when": 1796862482652,
+      "tag": "0004_gestor_ve_a_equipe",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796863332516,
+      "tag": "0005_listas_estruturadas",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796873469190,
+      "tag": "0006_vigencia_da_cobranca",
       "breakpoints": true
     }
   ]

@@ -18,6 +18,7 @@ import { useToast } from '@/components/toast';
 import { money, shortDate, todayISO } from '@/lib/format';
 import type { EntryRow, FormOptions } from '@/lib/finance';
 import { STATUS_TONE, STATUS_TEXT } from './tones';
+import { onForm } from '@/components/form-submit';
 
 type Ctx = { open: (entry?: EntryRow, kind?: 'receita' | 'despesa') => void; options: FormOptions };
 const FinanceContext = createContext<Ctx | null>(null);
@@ -184,7 +185,7 @@ function EntrySheet({ entry, initialKind, onClose }: { entry?: EntryRow; initial
     <Sheet open onClose={onClose} title={title} description={entry ? `${entry.kind === 'receita' ? 'Receita' : 'Despesa'} · ${originText(entry.origin)}` : undefined}>
       {entry ? <EntryStatusStrip entry={entry} /> : null}
       {entry ? <EntryMoney entry={entry} onDone={onClose} /> : null}
-      <form action={action} className="grid gap-4">
+      <form onSubmit={onForm(action)} className="grid gap-4">
         {entry ? <input type="hidden" name="id" value={entry.id} /> : null}
         <input type="hidden" name="kind" value={kind} />
         {!entry ? (
@@ -340,7 +341,7 @@ function EntryMoney({ entry, onDone }: { entry: EntryRow; onDone: () => void }) 
   return (
     <div className="grid gap-4 border-b border-line-soft pb-5 empty:hidden">
       {entry.openCents > 0 ? (
-        <form action={payAction} className="grid gap-3">
+        <form onSubmit={onForm(payAction)} className="grid gap-3">
           <h3 className="text-[13.5px] font-semibold">{entry.kind === 'receita' ? 'Registrar recebimento' : 'Registrar pagamento'}</h3>
           <input type="hidden" name="entryId" value={entry.id} />
           <div className="grid gap-3 sm:grid-cols-[1fr_1fr_1fr_auto] sm:items-end">
@@ -353,7 +354,7 @@ function EntryMoney({ entry, onDone }: { entry: EntryRow; onDone: () => void }) 
             <Field label="Conta" htmlFor="pay-account">
               <FinAccountSelect id="pay-account" value={entry.finAccountId} />
             </Field>
-            <Button type="submit" variant="secondary" disabled={paying} className="h-9.5">
+            <Button type="submit" disabled={paying} className="h-9.5">
               {entry.kind === 'receita' ? 'Recebido' : 'Pago'}
             </Button>
           </div>
