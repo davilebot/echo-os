@@ -26,6 +26,8 @@ export type IcpDraftView = {
 
 export function IcpActions({ accountId, hasCurrent, draft, contacts, suggestions }: { accountId: number; hasCurrent: boolean; draft: IcpDraftView | null; contacts: Array<{ id: number; name: string }>; suggestions: Record<string, string[]> }) {
   const [open, setOpen] = useState<null | 'abrir' | 'editar' | 'aprovar'>(null);
+  // Valores digitados que não estão nas listas: a pessoa confirma antes de virarem valor novo.
+  const [missing, setMissing] = useState<Array<{ key: string; text: string }>>([]);
   const [pending, start] = useTransition();
   const toast = useToast();
   const router = useRouter();
@@ -69,16 +71,21 @@ export function IcpActions({ accountId, hasCurrent, draft, contacts, suggestions
         <Sheet title="Rascunho do ICP" onClose={() => setOpen(null)}>
           <form
             className="grid gap-5"
-            action={(form) =>
+            onSubmit={(e) => {
+              e.preventDefault();
+              const form = new FormData(e.currentTarget, (e.nativeEvent as SubmitEvent).submitter);
               start(async () => {
                 const criteria: Partial<Record<Dimension, Partial<Record<Operator, string>>>> = {};
                 for (const [d] of DIMS) for (const [o] of OPS) (criteria[d] ??= {})[o] = String(form.get(`${d}.${o}`) ?? '');
                 const n = String(form.get('contactsPerCompany') ?? '').trim();
-                done(await saveIcpDraft(draft.id, { criteria, grayArea: String(form.get('grayArea') ?? ''), contactsPerCompany: n ? Number(n) : null, reason: String(form.get('reason') ?? ''), examples: { entra: String(form.get('examples.entra') ?? ''), fica_fora: String(form.get('examples.fica_fora') ?? '') } }), 'Rascunho salvo.');
-              })
-            }
+                const r = await saveIcpDraft(draft.id, { criteria, grayArea: String(form.get('grayArea') ?? ''), contactsPerCompany: n ? Number(n) : null, reason: String(form.get('reason') ?? ''), examples: { entra: String(form.get('examples.entra') ?? ''), fica_fora: String(form.get('examples.fica_fora') ?? '') }, createMissing: form.get('createMissing') ? missing.map((m) => m.key) : [] });
+                if (!r.ok && 'missing' in r) return setMissing(r.missing);
+                setMissing([]);
+                done(r, 'Rascunho salvo.');
+              });
+            }}
           >
-            <p className="text-[13px] text-fg-3">Separe os valores por vírgula. Um valor novo entra na lista da dimensão e fica disponível para os outros clientes.</p>
+            <p className="text-[13px] text-fg-3">Separe os valores por vírgula. As sugestões vêm das listas; apelidos também valem. Se algo não estiver em lista nenhuma, o sistema pergunta antes de cadastrar.</p>
             {DIMS.map(([d, label]) => (
               <fieldset key={d} className="grid gap-2">
                 <legend className="mb-1 text-[13px] font-semibold">{label}</legend>
@@ -101,6 +108,17 @@ export function IcpActions({ accountId, hasCurrent, draft, contacts, suggestions
             </fieldset>
             <Label text="Zona cinzenta: exceções e casos de dúvida"><textarea name="grayArea" rows={3} defaultValue={draft.grayArea ?? ''} className={cx(field, 'h-auto py-2.5 leading-relaxed')} /></Label>
             <Label text="Motivo da mudança"><input name="reason" defaultValue={draft.reason ?? ''} className={field} /></Label>
+            {missing.length ? (
+              <div role="alert" className="grid gap-3 rounded-inner bg-warn-soft px-4 py-3 text-[13px]">
+                <p>
+                  <b className="font-medium">Não está nas listas:</b> {missing.map((m) => m.text).join(', ')}. Confira a grafia ou cadastre como valor novo. Se for outro jeito de escrever um valor que já existe, ponha como apelido em Ajustes.
+                </p>
+                <div className="flex justify-end gap-2">
+                  <Button variant="ghost" size="sm" onClick={() => setMissing([])}>Corrigir</Button>
+                  <Button type="submit" size="sm" name="createMissing" value="1" disabled={pending}>Cadastrar e salvar</Button>
+                </div>
+              </div>
+            ) : null}
             <div className="flex justify-end gap-2">
               <Button variant="ghost" onClick={() => setOpen(null)}>Fechar</Button>
               <Button type="submit" disabled={pending}>Salvar rascunho</Button>
