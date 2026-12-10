@@ -9,7 +9,9 @@ import { Icon } from '@/components/icons';
 import { useToast } from '@/components/toast';
 import { Button, Card } from '@/components/ui';
 
-import { accessLink, createPerson, createTeam, deleteTeam, setActive, updateIdentity, updatePerson, updateTeam } from './actions';
+import { REACH_LABEL, type Reach } from '@/lib/reach';
+
+import { accessLink, createPerson, createTeam, deleteTeam, setActive, setReach, updateIdentity, updatePerson, updateTeam } from './actions';
 
 type Option = { id: number; name: string };
 type Result = { ok: true } | { ok: false; error: string };
@@ -265,5 +267,15 @@ export function Teams({ teams, people }: { teams: Array<Option & { leadId: numbe
         <Button type="submit" variant="secondary" disabled={pending || !name.trim()}>Criar time</Button>
       </form>
     </div>
+  );
+}
+
+/** Alcance de um papel, editável na tabela de acessos. */
+export function ReachSelect({ roleId, value, label, action = 'ver' }: { roleId: number; value: Reach; label: string; action?: 'ver' | 'editar' }) {
+  const { run } = useRun();
+  return (
+    <select aria-label={`${action === 'ver' ? 'Alcance' : 'Edição'} de ${label}`} value={value} onChange={(e) => run(() => setReach(roleId, e.target.value as Reach, action), 'Acesso atualizado. Vale no próximo clique.')} className={cx(field, 'h-9 max-w-[220px]')}>
+      {Object.entries(REACH_LABEL).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
+    </select>
   );
 }

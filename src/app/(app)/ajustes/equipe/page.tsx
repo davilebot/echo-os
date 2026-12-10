@@ -4,20 +4,20 @@ import { notFound } from 'next/navigation';
 
 import { Badge, Card, PageHeader } from '@/components/ui';
 import { db } from '@/db';
-import { departments, memberships, people, roles } from '@/db/schema';
+import { departments, memberships, people, permissions, roles } from '@/db/schema';
 import { canConfigure } from '@/lib/access';
 import { getMe } from '@/lib/session';
 
-import { InactivePeople, NewPersonButton, PeopleTable, Teams, type PersonRow } from './Equipe';
+import type { Reach } from '@/lib/reach';
+
+import { InactivePeople, NewPersonButton, PeopleTable, ReachSelect, Teams, type PersonRow } from './Equipe';
 
 export const metadata = { title: 'Equipe e organograma' };
 
 const PERMS: Array<[string, string, string, string]> = [
-  ['Clientes', 'Todos', 'Os seus', 'Os seus'],
   ['Valores e mensalidade', 'Vê', 'Vê', 'Não vê'],
   ['Cadastrar cliente', 'Sim', 'Não', 'Não'],
   ['Contrato e serviços', 'Edita todos', 'Edita os que é dono', 'Só vê'],
-  ['Tarefas e rotinas', 'Todas', 'As dos seus clientes e as suas', 'As dos seus clientes e as suas'],
   ['Métricas', 'Tudo, com dinheiro', 'Dos seus clientes, com dinheiro', 'Dos seus clientes, sem dinheiro'],
   ['Financeiro', 'Sim', 'Não', 'Não'],
   ['Ajustes, equipe e acessos', 'Sim', 'Não', 'Não'],
@@ -56,7 +56,7 @@ export default async function EquipePage() {
       .where(eq(people.kind, 'humano'))
       .orderBy(asc(people.name)),
     db.select().from(departments).orderBy(asc(departments.name)),
-    db.select({ id: roles.id, name: roles.name }).from(roles).orderBy(asc(roles.id)),
+    db.select({ id: roles.id, key: roles.key, name: roles.name, reach: sql<Reach | null>`(select p.scope from ${permissions} p where p.role_id = "roles"."id" and p.resource = 'conta' and p.action = 'ver' limit 1)`, edit: sql<Reach | null>`(select p.scope from ${permissions} p where p.role_id = "roles"."id" and p.resource = 'conta' and p.action = 'editar' limit 1)` }).from(roles).orderBy(asc(roles.id)),
   ]);
   const everyone: PersonRow[] = rows.map((r) => ({ ...r, lastLoginAt: r.lastLoginAt ? r.lastLoginAt.toISOString() : null }));
   const list = everyone.filter((p) => p.active);
@@ -127,6 +127,22 @@ export default async function EquipePage() {
                   </tr>
                 </thead>
                 <tbody className="[&_td]:border-t [&_td]:border-line-soft [&_td]:px-4 [&_td]:py-3.5 [&_td:first-child]:px-6 [&_td:first-child]:font-medium [&_td:last-child]:px-6">
+                  <tr>
+                    <td>Clientes, projetos e tarefas</td>
+                    <td>Todos</td>
+                    {(['gestor', 'comercial'] as const).map((key) => {
+                      const role = roleList.find((r) => r.key === key);
+                      return <td key={key}>{role ? <ReachSelect roleId={role.id} value={role.reach ?? 'proprio'} label={role.name} /> : null}</td>;
+                    })}
+                  </tr>
+                  <tr>
+                    <td>Editar clientes (empresa, contatos, listas)</td>
+                    <td>Todos</td>
+                    {(['gestor', 'comercial'] as const).map((key) => {
+                      const role = roleList.find((r) => r.key === key);
+                      return <td key={key}>{role ? <ReachSelect roleId={role.id} value={role.edit ?? 'proprio'} label={role.name} action="editar" /> : null}</td>;
+                    })}
+                  </tr>
                   {PERMS.map(([what, dir, ges, com]) => (
                     <tr key={what}><td>{what}</td><td>{dir}</td><td className="text-fg-2">{ges}</td><td className="text-fg-2">{com}</td></tr>
                   ))}
@@ -134,7 +150,7 @@ export default async function EquipePage() {
               </table>
             </div>
           </Card>
-          <p className="px-1 text-[12.5px] text-fg-3">“Os seus clientes” são os que a pessoa é dona, os em que cuida de um serviço ou tem tarefa, e os que recebeu por acesso pontual. Tudo é conferido no servidor a cada clique, então mudar o papel ou desativar vale na hora.</p>
+          <p className="px-1 text-[12.5px] text-fg-3">“Os seus clientes” são os que a pessoa é dona, os em que cuida de um serviço ou tem tarefa, e os que recebeu por acesso pontual. “Os da equipe” somam os de quem se reporta a ela no organograma; “os do time inteiro”, os de todos do mesmo time. Editar vale para os clientes em que alguém nesse alcance é dono ou cuida de um serviço; ter só uma tarefa no cliente não dá direito de editar. Tudo é conferido no servidor a cada clique, então mudar o papel ou desativar vale na hora.</p>
         </section>
 
         <section className="grid gap-4">

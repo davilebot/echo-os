@@ -3,12 +3,14 @@
 import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 
-import { addService, setItemVolume, setServiceOwner } from '@/app/(app)/service-actions';
+import { addService, setItemVolume, setServiceOwner, updateContractItem } from '@/app/(app)/service-actions';
+import { Label, Sheet, field as sheetField } from '@/components/clients/ClientForms';
 import { useToast } from '@/components/toast';
 import { Button } from '@/components/ui';
 import type { Billing } from '@/db/schema';
-import { todayISO } from '@/lib/format';
+import { addDays, todayISO } from '@/lib/format';
 import { parseMoney } from '@/lib/parse-money';
+import { onForm } from '@/components/form-submit';
 
 const field = 'h-9 w-full rounded-ctl bg-sunken px-3 text-[13px] outline-none ring-1 ring-line ring-inset focus:ring-accent-mark';
 type Option = { id: number; name: string };
@@ -46,7 +48,7 @@ export function AddService({ accountId, ownerId, services, people }: { accountId
   return (
     <form
       className="grid gap-3 rounded-card bg-surface p-4 shadow-surface sm:grid-cols-2 lg:grid-cols-5"
-      action={(form) =>
+      onSubmit={onForm((form) =>
         start(async () => {
           const serviceId = Number(form.get('serviceId'));
           const r = await addService({ accountId, serviceId, ownerId: Number(form.get('ownerId')) || null, amountCents: parseMoney(String(form.get('amount') ?? '')), billing: services.find((s) => s.id === serviceId)?.billing ?? 'mensal', startOn: String(form.get('startOn')) });
@@ -57,7 +59,7 @@ export function AddService({ accountId, ownerId, services, people }: { accountId
           }
           router.refresh();
         })
-      }
+      )}
     >
       <label className="grid gap-1 text-[12px] text-fg-3 lg:col-span-2">
         Serviço
@@ -109,9 +111,69 @@ export function VolumeInput({ itemId, volume, unit }: { itemId: number; volume: 
             router.refresh();
           });
         }}
-        className="h-8 w-20 rounded-ctl bg-surface px-2 text-right text-[13px] tabular-nums outline-none ring-1 ring-line ring-inset focus:ring-accent-mark"
+        className="h-8 w-24 rounded-ctl bg-surface px-2 text-right text-[13px] tabular-nums outline-none ring-1 ring-line ring-inset focus:ring-accent-mark"
       />
       {unit} por ciclo
     </label>
+  );
+}
+
+/** Mudar valor ou encerrar um serviço do contrato, sem mexer no resto. */
+export function EditItemButton({ itemId, service, amountCents, startOn, endOn }: { itemId: number; service: string; amountCents: number; startOn: string; endOn: string | null }) {
+  const router = useRouter();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [pending, start] = useTransition();
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} className="cursor-pointer rounded-ctl px-2 py-1 text-[12.5px] font-medium text-fg-3 hover:bg-hover hover:text-fg">
+        Editar
+      </button>
+      {open ? (
+        <Sheet title={service} onClose={() => setOpen(false)}>
+          <form
+            className="grid gap-5 sm:grid-cols-2"
+            onSubmit={onForm((form) =>
+              start(async () => {
+                const r = await updateContractItem(itemId, { amountCents: parseMoney(String(form.get('amount') ?? '')), effectiveOn: String(form.get('effectiveOn') ?? ''), endOn: String(form.get('endOn') ?? ''), note: String(form.get('note') ?? '') });
+                if (!r.ok) return toast(r.error);
+                toast('Serviço atualizado.');
+                setOpen(false);
+                router.refresh();
+              })
+            )}
+          >
+            <Label text="Valor (R$)"><input name="amount" inputMode="decimal" required defaultValue={(amountCents / 100).toFixed(2).replace('.', ',')} className={sheetField} /></Label>
+            <Label text="Valor novo vale a partir de"><input name="effectiveOn" type="date" required defaultValue={todayISO()} className={sheetField} /></Label>
+            <Label text="Fim do serviço" className="sm:col-span-2">
+              <input name="endOn" type="date" defaultValue={endOn ?? ''} className={sheetField} />
+              <span className="text-[12px] text-fg-3">Vazio enquanto o serviço continua. Com data, as cobranças depois dela e as tarefas abertas da rotina são canceladas.</span>
+            </Label>
+            <Label text="Motivo" className="sm:col-span-2"><input name="note" placeholder="Opcional: reajuste, desconto, cliente pediu para parar" className={sheetField} /></Label>
+            <div className="flex items-center justify-end gap-2 sm:col-span-2">
+              <button
+                type="button"
+                disabled={pending}
+                onClick={() =>
+                  start(async () => {
+                    // Entrou por engano: fim um dia antes do início tira o serviço do contrato.
+                    const r = await updateContractItem(itemId, { amountCents, effectiveOn: todayISO(), endOn: addDays(startOn, -1), note: 'Tirado do contrato' });
+                    if (!r.ok) return toast(r.error);
+                    toast('Serviço tirado do contrato.');
+                    setOpen(false);
+                    router.refresh();
+                  })
+                }
+                className="mr-auto cursor-pointer text-[13px] font-medium text-bad hover:underline"
+              >
+                Tirar do contrato
+              </button>
+              <Button variant="ghost" onClick={() => setOpen(false)}>Cancelar</Button>
+              <Button type="submit" disabled={pending}>{pending ? 'Salvando…' : 'Salvar'}</Button>
+            </div>
+          </form>
+        </Sheet>
+      ) : null}
+    </>
   );
 }

@@ -9,6 +9,7 @@ import { useToast } from '@/components/toast';
 import { Button, Field, Input, cx } from '@/components/ui';
 import { money, todayISO } from '@/lib/format';
 import { FinAccountSelect } from './FinanceProvider';
+import { onForm } from '@/components/form-submit';
 
 export type Balance = { id: number; name: string; kind: string; balanceCents: number };
 
@@ -22,7 +23,7 @@ export function AccountsCard({ balances }: { balances: Balance[] }) {
     <section className="rounded-card bg-surface shadow-surface">
       <header className="flex items-center justify-between px-6 pt-5 pb-2">
         <h2 className="text-[12.5px] text-fg-3">Contas</h2>
-        <Button variant="ghost" size="sm" onClick={() => setOpen(true)}>
+        <Button variant="ghost" size="sm" className="-mr-3" onClick={() => setOpen(true)}>
           Transferir
         </Button>
       </header>
@@ -54,7 +55,7 @@ function TransferSheet({ balances, onClose }: { balances: Balance[]; onClose: ()
   const bank = balances.find((b) => b.kind === 'banco');
   return (
     <Sheet open onClose={onClose} title="Transferir entre contas" description="Repasse do Asaas para o banco ou pagamento da fatura do cartão. Não entra no resultado.">
-      <form action={action} className="grid gap-4">
+      <form onSubmit={onForm(action)} className="grid gap-4">
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="De" htmlFor="fromId">
             <FinAccountSelect name="fromId" id="fromId" value={asaas?.id} />

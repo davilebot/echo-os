@@ -1,5 +1,6 @@
 import Link from 'next/link';
 
+import { FilterBar } from '@/components/FilterBar';
 import { Badge, EmptyState, PageHeader } from '@/components/ui';
 import { canSeeMoney } from '@/lib/access';
 import { HEALTH_LABEL, STATUS_LABEL, listAccounts } from '@/lib/accounts';
@@ -15,9 +16,21 @@ import { HEALTH_TONE, STATUS_TONE } from '@/lib/tones';
 export const metadata = { title: 'Clientes' };
 
 /** Base de clientes: cada coluna é um campo calculado ou da base, nunca texto solto. */
-export default async function ClientesPage() {
+export default async function ClientesPage({ searchParams }: { searchParams: Promise<{ responsavel?: string; saude?: string; situacao?: string; servico?: string; q?: string }> }) {
   const me = await getMe();
-  const accounts = await listAccounts(me);
+  const { responsavel, saude, situacao, servico, q } = await searchParams;
+  const term = q?.trim().toLocaleLowerCase('pt-BR');
+  const all = await listAccounts(me);
+  const owners = [...new Map(all.map((a) => [a.ownerId, a.owner])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  const serviceNames = [...new Set(all.flatMap((a) => a.services.map((s) => s.name)))].sort();
+  const accounts = all.filter(
+    (a) =>
+      (!responsavel || String(a.ownerId) === responsavel) &&
+      (!saude || a.health === saude) &&
+      (!situacao || a.status === situacao) &&
+      (!servico || a.services.some((s) => s.name === servico)) &&
+      (!term || `${a.name} ${a.segment ?? ''} ${a.city ?? ''}`.toLocaleLowerCase('pt-BR').includes(term)),
+  );
   const money$ = canSeeMoney(me);
   const [team, segments, catalog] = me.role === 'diretoria'
     ? await Promise.all([
@@ -39,8 +52,21 @@ export default async function ClientesPage() {
       />
       <div className="mx-auto grid w-full max-w-[1180px] grid-cols-[minmax(0,1fr)] gap-6 px-5 pt-4 pb-36 md:px-12">
         <ClientsNav current="clientes" />
-        {!accounts.length ? (
+        {all.length > 1 ? (
+          <FilterBar
+            search="Buscar cliente"
+            filters={[
+              ...(owners.length > 1 ? [{ name: 'responsavel', label: 'Todos os responsáveis', options: owners.map(([id, name]) => ({ value: String(id), label: name })) }] : []),
+              { name: 'saude', label: 'Qualquer saúde', options: Object.entries(HEALTH_LABEL).map(([value, label]) => ({ value, label })) },
+              { name: 'situacao', label: 'Qualquer situação', options: Object.entries(STATUS_LABEL).map(([value, label]) => ({ value, label })) },
+              ...(serviceNames.length > 1 ? [{ name: 'servico', label: 'Todos os serviços', options: serviceNames.map((n) => ({ value: n, label: n })) }] : []),
+            ]}
+          />
+        ) : null}
+        {!all.length ? (
           <EmptyState icon="empresa" title="Nenhum cliente visível" description="Você vê os clientes que são seus ou que foram compartilhados com você." />
+        ) : !accounts.length ? (
+          <p className="px-1 text-[13px] text-fg-3">Nenhum cliente com esses filtros.</p>
         ) : (
           <div className="overflow-x-auto rounded-card bg-surface shadow-surface">
             <table className="w-full min-w-[860px] text-[13px]">
@@ -62,18 +88,18 @@ export default async function ClientesPage() {
                   <tr key={a.id} className="group border-b border-line-soft last:border-0 hover:bg-hover">
                     <td className="px-5 py-3">
                       <Link href={`/clientes/${a.id}`} className="grid">
-                        <b className="font-semibold group-hover:underline">{a.name}</b>
-                        <span className="text-[12px] text-fg-3">{a.segment ?? ''}{a.city ? ` · ${a.city}` : ''}</span>
+                        <b className="font-semibold whitespace-nowrap group-hover:underline">{a.name}</b>
+                        <span className="text-[12px] text-fg-3">{[a.segment, a.city].filter(Boolean).join(' · ')}</span>
                       </Link>
                     </td>
                     <td className="px-3 py-3"><Badge tone={STATUS_TONE[a.status]} dot>{STATUS_LABEL[a.status]}</Badge></td>
                     <td className="px-3 py-3" title={a.causes.map((c) => c.label).join('\n')}><Badge tone={HEALTH_TONE[a.health]}>{HEALTH_LABEL[a.health]}</Badge></td>
                     <td className="px-3 py-3">{a.services.map((s) => s.name).join(', ')}</td>
-                    <td className="px-3 py-3">{a.owner}</td>
+                    <td className="px-3 py-3 whitespace-nowrap">{a.owner}</td>
                     {money$ ? <td className="px-3 py-3 text-right tabular-nums">{money(a.mrrCents)}</td> : null}
-                    <td className="px-3 py-3 text-right tabular-nums">{a.openTasks}{a.lateTasks ? <span className="text-bad"> · {a.lateTasks} atrasadas</span> : null}</td>
-                    <td className="px-3 py-3 tabular-nums">{shortDate(a.nextContractEnd)}</td>
-                    <td className="px-5 py-3 text-fg-2">{a.lastContactDays === null ? 'Nunca' : a.lastContactDays === 0 ? 'Hoje' : `Há ${a.lastContactDays} ${a.lastContactDays === 1 ? 'dia' : 'dias'}`}</td>
+                    <td className="px-3 py-3 text-right tabular-nums">{a.openTasks}{a.lateTasks ? <span className="text-bad"> · {a.lateTasks} {a.lateTasks === 1 ? 'atrasada' : 'atrasadas'}</span> : null}</td>
+                    <td className="px-3 py-3 whitespace-nowrap tabular-nums">{shortDate(a.nextContractEnd)}</td>
+                    <td className="px-5 py-3 whitespace-nowrap text-fg-2">{a.lastContactDays === null ? 'Nunca' : a.lastContactDays === 0 ? 'Hoje' : `Há ${a.lastContactDays} ${a.lastContactDays === 1 ? 'dia' : 'dias'}`}</td>
                   </tr>
                 ))}
               </tbody>

@@ -76,7 +76,8 @@ async function main() {
     actions.map((action) => ({ roleId, resource, action, scope }) as typeof s.permissions.$inferInsert);
   await db.insert(s.permissions).values([
     ...['conta', 'contrato', 'financeiro', 'conhecimento', 'configuracao', 'tarefa'].flatMap((r) => allow(diretoria.id, r, ['ver', 'criar', 'editar', 'aprovar'], 'tudo')),
-    ...allow(gestor.id, 'conta', ['ver', 'editar'], 'proprio'),
+    ...allow(gestor.id, 'conta', ['ver'], 'subordinados'),
+    ...allow(gestor.id, 'conta', ['editar'], 'subordinados'),
     ...allow(gestor.id, 'contrato', ['ver'], 'proprio'),
     ...allow(gestor.id, 'tarefa', ['ver', 'criar', 'editar'], 'proprio'),
     ...allow(gestor.id, 'conhecimento', ['ver', 'criar', 'editar'], 'departamento'),
@@ -132,6 +133,14 @@ async function main() {
   await tax('tema_treinamento', ['Prospecção por telefone', 'Cadências', 'Qualificação', 'Negociação']);
   await tax('motivo_encerramento', ['Preço', 'Resultado abaixo do esperado', 'Mudança de estratégia do cliente', 'Encerramento da empresa']);
   const reject = await tax('motivo_rejeicao', ['Fora do ICP', 'Duplicada', 'Na base de exclusão', 'Dados incompletos']);
+  // Mesma estrutura que a migração 0004 dá a um banco que já existia.
+  await db.update(s.taxonomies).set({ nested: true }).where(inArray(s.taxonomies.key, ['segmento', 'regiao', 'area']));
+  await db.update(s.taxonomies).set({ fields: [{ key: 'area', label: 'Área', type: 'lista', list: 'area' }, { key: 'senioridade', label: 'Senioridade', type: 'lista', list: 'senioridade' }] }).where(eq(s.taxonomies.key, 'cargo'));
+  for (const uf of ['PR', 'SC', 'RS']) await db.update(s.taxonomyValues).set({ parentId: reg['Sul'] }).where(eq(s.taxonomyValues.id, reg[uf]));
+  for (const uf of ['SP', 'RJ', 'MG']) await db.update(s.taxonomyValues).set({ parentId: reg['Sudeste'] }).where(eq(s.taxonomyValues.id, reg[uf]));
+  const cargoAttrs: Record<string, [string, string]> = { 'Diretor comercial': ['Comercial', 'Diretoria'], 'Gerente de vendas': ['Comercial', 'Gerência'], 'Head de vendas': ['Comercial', 'Diretoria'], CEO: ['Diretoria', 'Diretoria'], 'Gerente de marketing': ['Marketing', 'Gerência'] };
+  for (const [label, [a, sn]] of Object.entries(cargoAttrs)) await db.update(s.taxonomyValues).set({ attrs: { area: area[a], senioridade: sen[sn] } }).where(eq(s.taxonomyValues.id, cargo[label]));
+  await db.update(s.taxonomyValues).set({ aliases: ['Dir. Comercial', 'Diretor de vendas'] }).where(eq(s.taxonomyValues.id, cargo['Diretor comercial']));
   void health;
 
   /* Catálogo */
@@ -243,20 +252,25 @@ async function main() {
     .returning();
 
   /* Rotinas dos serviços: a do responsável e, quando faz sentido, a do gestor dele */
-  type StepIn = { kind?: s.StepKind; type?: string; title: string; delay: number; jump?: number; ends?: boolean; parallel?: boolean; checklist?: Array<{ text: string; required: boolean }>; page?: number };
+  type StepIn = { kind?: s.StepKind; type?: string; title: string; delay: number; jump?: number; waitFor?: string; icp?: 'montar' | 'aprovar'; ends?: boolean; parallel?: boolean; checklist?: Array<{ text: string; required: boolean }>; page?: number };
   const routine = async (serviceId: number, audience: s.RoutineAudience, name: string, list: StepIn[]) => {
     const [r] = await db.insert(s.projectTemplates).values({ serviceId, audience, name }).returning();
     const rows = await db
       .insert(s.templateSteps)
-      .values(list.map((st, position) => ({ templateId: r.id, position, kind: st.kind ?? 'passo', taskTypeId: st.kind === 'repetir' ? null : tt[st.kind === 'decisao' ? 'Decisão' : st.type ?? 'Tarefa'], title: st.title, delayDays: st.delay, endsOnboarding: st.ends ?? false, parallel: st.parallel ?? false, checklist: st.checklist ?? [], instructionsPageId: st.page ?? null })))
+      .values(list.map((st, position) => ({ templateId: r.id, position, kind: st.kind ?? 'passo', taskTypeId: st.kind === 'repetir' ? null : tt[st.kind === 'decisao' ? 'Decisão' : st.type ?? 'Tarefa'], title: st.title, delayDays: st.delay, endsOnboarding: st.ends ?? false, parallel: st.parallel ?? false, checklist: st.checklist ?? [], instructionsPageId: st.page ?? null, icpRole: st.icp ?? null })))
       .returning();
     for (const [i, st] of list.entries()) if (st.jump !== undefined) await db.update(s.templateSteps).set({ jumpToStepId: rows[st.jump].id }).where(eq(s.templateSteps.id, rows[i].id));
+    for (const [i, st] of list.entries()) {
+      if (!st.waitFor) continue;
+      const [w] = await db.select({ id: s.templateSteps.id }).from(s.templateSteps).innerJoin(s.projectTemplates, eq(s.projectTemplates.id, s.templateSteps.templateId)).where(and(eq(s.projectTemplates.serviceId, serviceId), eq(s.templateSteps.title, st.waitFor)));
+      await db.update(s.templateSteps).set({ waitForStepId: w.id }).where(eq(s.templateSteps.id, rows[i].id));
+    }
     return r;
   };
   await routine(svLeads.id, 'responsavel', 'Ciclo de Leads', [
     { type: 'Reunião', title: 'Fazer o kickoff com o cliente', delay: 3, page: kickProc.id, checklist: [{ text: 'Conferir serviços e volume com o cliente', required: true }, { text: 'Identificar quem aprova o ICP', required: false }, { text: 'Enviar convite da reunião', required: true }] },
-    { title: 'Montar o ICP e mandar para aprovação', delay: 2 },
-    { kind: 'decisao', title: 'O cliente aprovou o ICP?', delay: 2, jump: 1 },
+    { title: 'Montar o ICP e mandar para aprovação', delay: 2, icp: 'montar' },
+    { kind: 'decisao', title: 'O cliente aprovou o ICP?', delay: 2, jump: 1, icp: 'aprovar' },
     { type: 'Entrega de lista', title: 'Entregar a lista do ciclo', delay: 7, checklist: [{ text: 'Conferir amostra de 20 empresas', required: true }, { text: 'Remover empresas da base de exclusão', required: true }] },
     { type: 'Contato com o cliente', title: 'Perguntar se deu tudo certo com a lista', delay: 2 },
     { type: 'Contato com o cliente', title: 'Recolher o feedback da lista', delay: 3, ends: true },
@@ -266,7 +280,7 @@ async function main() {
   ]);
   await routine(svLeads.id, 'gestor', 'Acompanhamento do gestor · Leads', [
     { title: 'Conferir se o kickoff aconteceu', delay: 5 },
-    { title: 'Revisar a primeira entrega com o responsável', delay: 10 },
+    { title: 'Revisar a primeira entrega com o responsável', delay: 2, waitFor: 'Entregar a lista do ciclo' },
     { kind: 'decisao', title: 'Precisa intervir na conta?', delay: 20, jump: 4 },
     { type: 'Reunião', title: 'Conversar com o responsável sobre a conta', delay: 2 },
     { kind: 'repetir', title: 'Próximo ciclo', delay: 10, jump: 2 },
@@ -349,10 +363,10 @@ async function main() {
   const contactsRows = await db
     .insert(s.contacts)
     .values([
-      { organizationId: orgHorizonte.id, name: 'Marina Duarte', title: 'Sócia diretora', email: 'marina@horizonte.exemplo', phone: '(41) 99999-0101' },
+      { organizationId: orgHorizonte.id, name: 'Marina Duarte', title: 'Sócia diretora', titleId: cargo['CEO'], email: 'marina@horizonte.exemplo', phone: '(41) 99999-0101' },
       { organizationId: orgHorizonte.id, name: 'Bruno Teles', title: 'Coordenador comercial', email: 'bruno@horizonte.exemplo', phone: '(41) 99999-0102' },
       { organizationId: orgHorizonte.id, name: 'Paula Freitas', title: 'Financeiro', email: 'financeiro@horizonte.exemplo' },
-      { organizationId: orgAurora.id, name: 'Henrique Sato', title: 'Head de vendas', email: 'henrique@aurora.exemplo', phone: '(11) 98888-0201' },
+      { organizationId: orgAurora.id, name: 'Henrique Sato', title: 'Head de vendas', titleId: cargo['Head de vendas'], email: 'henrique@aurora.exemplo', phone: '(11) 98888-0201' },
       { organizationId: orgAurora.id, name: 'Lia Campos', title: 'Analista de marketing', email: 'lia@aurora.exemplo' },
     ])
     .returning();

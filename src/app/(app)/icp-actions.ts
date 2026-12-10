@@ -8,6 +8,10 @@ import { accountContacts, auditLog, icpCriteria, icpExamples, icpVersions, organ
 import { canSeeAccount } from '@/lib/access';
 import { DIMENSIONS, OPERATORS, type Dimension, type Operator } from '@/lib/icp';
 import { getMe } from '@/lib/session';
+import { answerDecision } from './task-actions';
+import { findValue, sameText } from '@/lib/lists';
+
+const DIMENSION_NAME: Record<Dimension, string> = { segmento: 'Segmento', regiao: 'Região', porte: 'Porte', cargo: 'Cargo', area: 'Área', senioridade: 'Senioridade' };
 
 type Result = { ok: true } | { ok: false; error: string };
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -57,6 +61,8 @@ export type IcpDraftInput = {
   reason: string;
   /** Uma empresa por linha: nome ou CNPJ, e o motivo depois de ponto e vírgula. Ausente: não mexe nos exemplos. */
   examples?: { entra: string; fica_fora: string };
+  /** Valores que a pessoa confirmou cadastrar nas listas, como "cargo:Head de growth". */
+  createMissing?: string[];
 };
 
 /** "Empresa X; motivo" vira { name, cnpj, reason }. CNPJ com 14 números é reconhecido em qualquer formato. */
@@ -75,25 +81,31 @@ function parseExamples(text: string) {
 
 const splitValues = (text: string | undefined) => [...new Set((text ?? '').split(/[,\n;]/).map((v) => v.trim()).filter(Boolean))];
 
-/** Salva o rascunho inteiro. Valor que ainda não existe na lista da dimensão entra na lista. */
-export async function saveIcpDraft(versionId: number, input: IcpDraftInput): Promise<Result> {
+/** Salva o rascunho inteiro. Valor que não está na lista (nem como apelido) só entra se a pessoa confirmar. */
+export async function saveIcpDraft(versionId: number, input: IcpDraftInput): Promise<Result | { ok: false; error: string; missing: Array<{ key: string; text: string }> }> {
   const { v } = await versionFor(versionId);
   if (!v) return { ok: false, error: 'Sem acesso a este ICP.' };
   if (v.status !== 'rascunho') return { ok: false, error: 'Só o rascunho pode ser editado. Abra uma nova versão.' };
   if (input.contactsPerCompany !== null && (!Number.isInteger(input.contactsPerCompany) || input.contactsPerCompany < 1 || input.contactsPerCompany > 50)) return { ok: false, error: 'Contatos por empresa: de 1 a 50.' };
   const wanted = DIMENSIONS.flatMap((dimension) => OPERATORS.flatMap((operator) => splitValues(input.criteria[dimension]?.[operator]).map((label) => ({ dimension, operator, label }))));
+  // Valor novo só entra na lista com confirmação: o ICP casa pelo nome ou por um apelido e pergunta pelo resto.
+  const known = wanted.length ? await db.select().from(taxonomyValues).where(inArray(taxonomyValues.taxonomy, DIMENSIONS)) : [];
+  const missing = new Map<string, { dimension: Dimension; label: string }>();
+  for (const w of wanted) if (!findValue(known.filter((k) => k.taxonomy === w.dimension), w.label)) missing.set(`${w.dimension}:${sameText(w.label)}`, w);
+  const confirmed = new Set((input.createMissing ?? []).map((k) => { const at = k.indexOf(':'); return `${k.slice(0, at)}:${sameText(k.slice(at + 1))}`; }));
+  const pending = [...missing.entries()].filter(([k]) => !confirmed.has(k));
+  if (pending.length) return { ok: false, error: `Não está nas listas: ${pending.map(([, m]) => `${DIMENSION_NAME[m.dimension]} ${m.label}`).join(', ')}.`, missing: pending.map(([, m]) => ({ key: `${m.dimension}:${m.label}`, text: `${DIMENSION_NAME[m.dimension]}: ${m.label}` })) };
+  for (const m of missing.values()) {
+    const [{ next }] = await db.select({ next: sql<number>`coalesce(max(${taxonomyValues.position}) + 1, 0)::int` }).from(taxonomyValues).where(eq(taxonomyValues.taxonomy, m.dimension));
+    const [row] = await db.insert(taxonomyValues).values({ taxonomy: m.dimension, label: m.label, position: next }).onConflictDoNothing().returning();
+    if (row) known.push(row);
+  }
+  const rows: Array<typeof icpCriteria.$inferInsert> = [];
+  for (const w of wanted) {
+    const hit = findValue(known.filter((k) => k.taxonomy === w.dimension), w.label)!;
+    if (!rows.some((r) => r.operator === w.operator && r.valueId === hit.id)) rows.push({ versionId, dimension: w.dimension, operator: w.operator, valueId: hit.id });
+  }
   await db.transaction(async (tx) => {
-    const known = wanted.length ? await tx.select().from(taxonomyValues).where(inArray(taxonomyValues.taxonomy, DIMENSIONS)) : [];
-    const valueId = async (dimension: Dimension, label: string) => {
-      const hit = known.find((k) => k.taxonomy === dimension && k.label.toLowerCase() === label.toLowerCase());
-      if (hit) return hit.id;
-      const [row] = await tx.insert(taxonomyValues).values({ taxonomy: dimension, label, position: 999 }).onConflictDoNothing().returning();
-      const id = row?.id ?? (await tx.select({ id: taxonomyValues.id }).from(taxonomyValues).where(and(eq(taxonomyValues.taxonomy, dimension), eq(taxonomyValues.label, label))))[0].id;
-      known.push({ id, taxonomy: dimension, label, parentId: null, position: 999, active: true });
-      return id;
-    };
-    const rows = [];
-    for (const w of wanted) rows.push({ versionId, dimension: w.dimension, operator: w.operator, valueId: await valueId(w.dimension, w.label) });
     await tx.delete(icpCriteria).where(eq(icpCriteria.versionId, versionId));
     if (rows.length) await tx.insert(icpCriteria).values(rows);
     if (input.examples) {
@@ -122,7 +134,7 @@ export async function saveIcpDraft(versionId: number, input: IcpDraftInput): Pro
  * Aprovação do cliente: o rascunho vira vigente a partir do início de uso, e a
  * vigente anterior vira substituída. Parciais antigas continuam presas à versão delas.
  */
-export async function approveIcp(versionId: number, input: { contactId: number; approvedOn: string; effectiveOn: string; evidenceUrl: string }): Promise<Result> {
+export async function approveIcp(versionId: number, input: { contactId: number; approvedOn: string; effectiveOn: string; evidenceUrl: string }): Promise<Result | { ok: true; warning: string }> {
   const { me, v } = await versionFor(versionId);
   if (!v) return { ok: false, error: 'Sem acesso a este ICP.' };
   if (v.status !== 'rascunho') return { ok: false, error: 'Esta versão já foi aprovada.' };
@@ -145,8 +157,18 @@ export async function approveIcp(versionId: number, input: { contactId: number; 
     return true;
   });
   if (!approved) return { ok: false, error: 'Esta versão já foi aprovada.' };
+  // A decisão da rotina marcada como "aprovação do ICP" se responde sozinha: a aprovação acabou de ser registrada.
+  const asks = await db.execute<{ id: number }>(sql`
+    select t.id from tasks t join projects p on p.id = t.project_id join statuses st on st.id = t.status_id join template_steps ts on ts.id = t.template_step_id
+    where p.account_id = ${v.accountId} and ts.kind = 'decisao' and ts.icp_role = 'aprovar' and t.answer is null and st.category not in ('concluido', 'cancelado')`);
+  const pending: string[] = [];
+  for (const ask of asks) {
+    const r = await answerDecision(ask.id, 'sim');
+    if (!r.ok) pending.push(r.error);
+  }
   revalidatePath(`/clientes/${v.accountId}`);
-  return { ok: true };
+  // Aprovado, mas a decisão da rotina ficou aberta: quem aprovou precisa saber por quê.
+  return pending.length ? { ok: true, warning: `ICP aprovado. A pergunta da rotina ficou aberta: ${pending[0].charAt(0).toLowerCase()}${pending[0].slice(1)}` } : { ok: true };
 }
 
 export async function discardIcpDraft(versionId: number): Promise<Result> {

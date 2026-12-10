@@ -5,14 +5,15 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useState, useTransition, type ReactNode } from 'react';
 
 import { getTaskDetail, type TaskDetail } from '@/app/(app)/task-detail';
-import { addCheck, addComment, answerDecision, blockTask, completeTask, resolveBlock, saveTaskDescription, startTask, toggleCheck, updateTask } from '@/app/(app)/task-actions';
+import { addCheck, addComment, answerDecision, deleteComment, blockTask, completeTask, resolveBlock, saveTaskDescription, startTask, toggleCheck, updateTask } from '@/app/(app)/task-actions';
 import { cx } from '@/components/cx';
 import { BlockEditor } from '@/components/editor/BlockEditor';
 import { Icon } from '@/components/icons';
 import { useToast } from '@/components/toast';
 import { Badge, Button, ProgressBar, Select, Textarea } from '@/components/ui';
-import { recordDelivery, reviewDelivery } from '@/app/(app)/delivery-actions';
-import { cnpjLabel, dueLabel, initials, plural, relativeTime, shortDate } from '@/lib/format';
+import { recordDelivery, removeDelivery, reviewDelivery } from '@/app/(app)/delivery-actions';
+import { cnpjLabel, dueLabel, initials, isFullDate, plural, relativeTime, shiftedNote, shortDate, todayISO } from '@/lib/format';
+import { onForm } from '@/components/form-submit';
 
 type Result = { ok: true } | { ok: false; error: string };
 
@@ -60,12 +61,15 @@ export function TaskPanel() {
   const [reviewing, setReviewing] = useState<number | null>(null);
   const [comment, setComment] = useState('');
   const [newCheck, setNewCheck] = useState('');
+  // Marca na hora; o servidor confirma depois. Some quando a tarefa recarrega.
+  const [checks, setChecks] = useState<Record<number, boolean>>({});
 
   const load = useCallback(async () => {
     if (!id) return;
     const detail = await getTaskDetail(id);
     setMissing(!detail);
     setTask(detail);
+    setChecks({});
   }, [id]);
 
   useEffect(() => {
@@ -107,7 +111,7 @@ export function TaskPanel() {
   };
 
   const done = task ? task.category === 'concluido' || task.category === 'cancelado' : false;
-  const required = task?.checklist.filter((c) => c.required && !c.done).length ?? 0;
+  const required = task?.checklist.filter((c) => c.required && !(checks[c.id] ?? c.done)).length ?? 0;
   const due = task ? dueLabel(task.dueOn, done) : null;
 
   return (
@@ -150,7 +154,7 @@ export function TaskPanel() {
             <div className="h-40 animate-pulse rounded-ctl bg-fill-soft" />
           </div>
         ) : (
-          <div key={task.id} className={cx('grid flex-1 content-start gap-5 overflow-y-auto px-5 pt-4 pb-10', pending && 'opacity-80')}>
+          <div key={task.id} className={cx('grid flex-1 grid-cols-[minmax(0,1fr)] content-start gap-5 overflow-y-auto px-5 pt-4 pb-10', pending && 'opacity-80')}>
             <div className="grid gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <Badge tone="gray">{task.typeName}</Badge>
@@ -158,12 +162,18 @@ export function TaskPanel() {
                 {due && due.tone !== 'gray' ? <Badge tone={due.tone}>{due.text}</Badge> : null}
                 {task.routine ? <span className="text-[12px] text-fg-4">Passo {task.routine.step} de {task.routine.total} da rotina {task.routine.name}</span> : null}
               </div>
-              <input
+              {/* Textarea que cresce com o texto: título longo quebra a linha em vez de sumir no celular. */}
+              <textarea
                 defaultValue={task.title}
                 aria-label="Título"
+                rows={1}
                 onBlur={(e) => e.target.value !== task.title && run(() => updateTask(task.id, 'title', e.target.value))}
-                onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
-                className="w-full rounded-ctl bg-transparent font-display text-[22px] leading-tight font-semibold tracking-[-0.025em] outline-none focus:bg-sunken"
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter') return;
+                  e.preventDefault();
+                  (e.target as HTMLTextAreaElement).blur();
+                }}
+                className="w-full resize-none rounded-ctl bg-transparent font-display text-[22px] leading-tight font-semibold tracking-[-0.025em] text-balance outline-none [field-sizing:content] focus:bg-sunken"
               />
             </div>
 
@@ -178,17 +188,37 @@ export function TaskPanel() {
                   <Button capsule onClick={() => run(() => answerDecision(task.id, 'sim'), 'Resposta registrada. A rotina seguiu.')}>Sim</Button>
                   <Button variant="secondary" onClick={() => run(() => answerDecision(task.id, 'nao'), 'Resposta registrada. A rotina seguiu.')}>Não</Button>
                 </>
-              ) : task.category === 'a_fazer' ? (
-                <Button capsule onClick={() => run(() => startTask(task.id))}>Iniciar</Button>
               ) : (
-                <Button capsule disabled={required > 0} title={required ? 'Falta item obrigatório do checklist' : undefined} onClick={() => run(() => completeTask(task.id), 'Tarefa concluída')}>
-                  Concluir
-                </Button>
+                <>
+                  {/* Concluir direto, sem passar por Iniciar: tarefa curta se resolve num clique. */}
+                  {/* Tarefa de entrega: a ação principal é registrar o que foi entregue; dali dá para concluir junto. */}
+                  {task.delivery ? (
+                    <Button capsule onClick={() => { setDelivering(true); requestAnimationFrame(() => document.getElementById('registrar-entrega')?.scrollIntoView({ behavior: 'smooth', block: 'center' })); }}>
+                      {task.delivery.counted ? 'Registrar entrega' : 'Registrar sessão'}
+                    </Button>
+                  ) : null}
+                  <Button capsule={!task.delivery} variant={task.delivery ? 'secondary' : undefined} disabled={required > 0} title={required ? 'Falta item obrigatório do checklist' : undefined} onClick={() => run(() => completeTask(task.id), 'Tarefa concluída')}>
+                    Concluir
+                  </Button>
+                  {task.category === 'a_fazer' ? <Button variant="secondary" onClick={() => run(() => startTask(task.id), 'Tarefa em andamento')}>Iniciar</Button> : null}
+                </>
               )}
               {!task.block && !done && task.routine?.kind !== 'decisao' ? (
                 <Button variant="secondary" onClick={() => setBlocking((v) => !v)}>
                   <Icon name="bloqueio" className="size-4" /> Bloquear
                 </Button>
+              ) : null}
+              {/* Passo ligado ao ICP leva direto ao ICP do cliente, onde ele é montado e aprovado. */}
+              {task.account && !done && task.routine?.icp ? (
+                <Link href={`/clientes/${task.account.id}?aba=icp`} className="inline-flex h-9 items-center rounded-full px-3 text-[13px] font-medium text-accent hover:bg-hover">
+                  Abrir o ICP
+                </Link>
+              ) : null}
+              {task.routine?.kind === 'decisao' && !done && task.routine.yes ? (
+                <span className="basis-full text-[12px] text-fg-3">
+                  Sim: {task.routine.yes}. Não: {task.routine.no}.
+                  {task.before.some((d) => !d.done) ? ` Antes, conclua "${task.before.find((d) => !d.done)!.title}".` : ''}
+                </span>
               ) : null}
               {required > 0 && !done && !task.block ? <span className="text-[12px] text-fg-3">{required === 1 ? 'Falta 1 item obrigatório' : `Faltam ${required} itens obrigatórios`}</span> : null}
             </div>
@@ -203,10 +233,10 @@ export function TaskPanel() {
             {blocking ? (
               <form
                 className="grid gap-2 rounded-inner bg-sunken p-3"
-                action={(form) => {
+                onSubmit={onForm((form) => {
                   setBlocking(false);
                   run(() => blockTask(task.id, Number(form.get('reason')), form.get('waiting') as 'cliente', String(form.get('note') ?? '')), 'Tarefa bloqueada');
-                }}
+                })}
               >
                 <div className="grid gap-2 sm:grid-cols-2">
                   <Select name="reason" aria-label="Motivo" required defaultValue="">
@@ -240,7 +270,15 @@ export function TaskPanel() {
                 </select>
               </Prop>
               <Prop label="Prazo">
-                <input type="date" aria-label="Prazo" defaultValue={task.dueOn ?? ''} onChange={(e) => run(() => updateTask(task.id, 'dueOn', e.target.value || null))} className={quiet} />
+                <input type="date" aria-label="Prazo" defaultValue={task.dueOn ?? ''} onChange={(e) => {
+                    const due = e.target.value;
+                    if (due && !isFullDate(due)) return;
+                    run(async () => {
+                      const result = await updateTask(task.id, 'dueOn', due || null);
+                      if (result.ok && result.moved) toast(shiftedNote(result.moved));
+                      return result;
+                    });
+                  }} className={quiet} />
               </Prop>
               <Prop label="Prioridade">
                 <select aria-label="Prioridade" value={task.priorityId ?? ''} onChange={(e) => run(() => updateTask(task.id, 'priorityId', e.target.value ? Number(e.target.value) : null))} className={quiet}>
@@ -255,18 +293,23 @@ export function TaskPanel() {
               ) : null}
             </div>
 
-            <section className="grid gap-2 border-t border-line-soft pt-5">
-              <h3 className="text-[13px] font-semibold">Descrição</h3>
-              <BlockEditor initial={task.description} onSave={(doc) => saveTaskDescription(task.id, doc)} placeholder="Descreva a tarefa. Digite @ para ligar a um cliente, página ou outra tarefa." />
-            </section>
 
             <Section title="Checklist" count={task.checklist.length}>
               <ul className="grid">
                 {task.checklist.map((item) => (
                   <li key={item.id}>
                     <label className="flex min-h-9 cursor-pointer items-center gap-2.5 rounded-ctl px-2 text-[13.5px] hover:bg-hover">
-                      <input type="checkbox" checked={item.done} onChange={(e) => run(() => toggleCheck(item.id, e.target.checked))} className="size-4 accent-[var(--pri)]" />
-                      <span className={cx(item.done && 'text-fg-3 line-through')}>{item.text}</span>
+                      <input
+                        type="checkbox"
+                        checked={checks[item.id] ?? item.done}
+                        onChange={(e) => {
+                          const on = e.target.checked;
+                          setChecks((all) => ({ ...all, [item.id]: on }));
+                          run(() => toggleCheck(item.id, on));
+                        }}
+                        className="size-4 accent-[var(--pri)]"
+                      />
+                      <span className={cx((checks[item.id] ?? item.done) && 'text-fg-3 line-through')}>{item.text}</span>
                       {item.required ? <span className="ml-auto text-[11px] text-fg-4">obrigatório</span> : null}
                     </label>
                   </li>
@@ -274,11 +317,11 @@ export function TaskPanel() {
               </ul>
               <form
                 className="flex gap-2"
-                action={() => {
+                onSubmit={onForm(() => {
                   const text = newCheck;
                   setNewCheck('');
                   run(() => addCheck(task.id, text, false));
-                }}
+                })}
               >
                 <input value={newCheck} onChange={(e) => setNewCheck(e.target.value)} placeholder="Adicionar item" className="h-9 flex-1 rounded-ctl bg-sunken px-3 text-[13px] outline-none placeholder:text-fg-4" />
               </form>
@@ -291,7 +334,7 @@ export function TaskPanel() {
                     <li key={`b${d.id}`}>
                       <button type="button" onClick={() => open(d.id)} className="flex min-h-9 w-full cursor-pointer items-center gap-2 rounded-ctl px-2 text-left hover:bg-hover">
                         <span className="w-24 shrink-0 text-fg-3">Depende de</span>
-                        <span className={cx('truncate', d.done && 'text-fg-3 line-through')}>{d.title}</span>
+                        <span className={cx('min-w-0 truncate', d.done && 'text-fg-3 line-through')}>{d.title}</span>
                         {!d.done ? <Badge tone="amber" className="ml-auto">Esperando</Badge> : null}
                       </button>
                     </li>
@@ -310,7 +353,7 @@ export function TaskPanel() {
             ) : null}
 
             {task.delivery || task.deliveries.length ? (
-              <Section title="Entregas" count={task.deliveries.length} action={task.delivery && !done ? <Button variant="secondary" size="sm" onClick={() => setDelivering((v) => !v)}>{task.delivery.counted ? 'Registrar parcial' : 'Registrar sessão'}</Button> : null}>
+              <Section title="Entregas" count={task.deliveries.length} action={task.delivery && !done ? <Button variant="secondary" size="sm" onClick={() => setDelivering((v) => !v)}>{task.delivery.counted ? 'Registrar entrega' : 'Registrar sessão'}</Button> : null}>
                 {task.delivery?.volume ? (
                   <div className="grid gap-1.5">
                     <ProgressBar done={Math.min(task.delivery.delivered, task.delivery.volume)} total={task.delivery.volume} label="Entregue no ciclo" />
@@ -322,21 +365,24 @@ export function TaskPanel() {
                 ) : null}
                 {delivering && task.delivery ? (
                   <form
+                    id="registrar-entrega"
                     className="grid gap-2 rounded-inner bg-sunken p-3"
-                    action={(form) =>
+                    onSubmit={onForm((form) =>
                       run(async () => {
                         const q = String(form.get('quantity') ?? '').trim();
                         const r = await recordDelivery(task.id, { deliveredOn: String(form.get('deliveredOn')), quantity: q ? Number(q) : null, link: String(form.get('link') ?? ''), companies: String(form.get('companies') ?? ''), topic: String(form.get('topic') ?? ''), requestKey: String(form.get('requestKey') ?? '') });
-                        if (r.ok) setDelivering(false);
-                        return r;
-                      }, task.delivery?.counted ? 'Parcial registrada' : 'Sessão registrada')
-                    }
+                        if (!r.ok) return r;
+                        setDelivering(false);
+                        // Registrar e concluir num clique só: o caso comum de quem fecha o ciclo ou fez a sessão.
+                        return form.get('finish') ? completeTask(task.id) : r;
+                      }, form.get('finish') ? 'Registrado e concluído' : task.delivery?.counted ? 'Parcial registrada' : 'Sessão registrada')
+                    )}
                   >
                     <input type="hidden" name="requestKey" defaultValue={crypto.randomUUID()} />
                     {task.delivery.counted ? (
                       <>
                         <div className="grid gap-2 sm:grid-cols-[150px_120px_1fr]">
-                          <input name="deliveredOn" type="date" aria-label="Data da entrega" required defaultValue={new Date().toISOString().slice(0, 10)} className={field} />
+                          <input name="deliveredOn" type="date" aria-label="Data da entrega" required defaultValue={todayISO()} className={field} />
                           <input name="quantity" type="number" min={1} aria-label={`Quantidade de ${task.delivery.unit}`} placeholder="Quantidade" className={field} />
                           <input name="link" type="url" aria-label="Link do arquivo" placeholder="Link do arquivo (https://)" className={field} />
                         </div>
@@ -344,7 +390,7 @@ export function TaskPanel() {
                       </>
                     ) : (
                       <div className="grid gap-2 sm:grid-cols-[150px_1fr]">
-                        <input name="deliveredOn" type="date" aria-label="Data em que aconteceu" required defaultValue={new Date().toISOString().slice(0, 10)} className={field} />
+                        <input name="deliveredOn" type="date" aria-label="Data em que aconteceu" required defaultValue={todayISO()} className={field} />
                         <input name="topic" required aria-label="Tema tratado" placeholder="Tema tratado" className={field} />
                         <input name="link" type="url" aria-label="Link do material" placeholder="Link do material usado (https://)" className={cx(field, 'sm:col-span-2')} />
                       </div>
@@ -352,7 +398,8 @@ export function TaskPanel() {
                     {task.delivery.requiresIcp ? <p className="text-[12px] text-fg-3">A parcial fica ligada ao ICP aprovado que valia na data da entrega.</p> : null}
                     <div className="flex justify-end gap-2">
                       <Button variant="ghost" onClick={() => setDelivering(false)}>Cancelar</Button>
-                      <Button type="submit" disabled={pending}>Registrar</Button>
+                      <Button type="submit" variant="secondary" disabled={pending}>Registrar</Button>
+                      <Button type="submit" name="finish" value="1" disabled={pending || required > 0} title={required ? 'Falta item obrigatório do checklist' : undefined}>Registrar e concluir</Button>
                     </div>
                   </form>
                 ) : null}
@@ -370,20 +417,25 @@ export function TaskPanel() {
                           {d.link ? <a href={d.link} target="_blank" rel="noreferrer" className="text-accent hover:underline">{task.delivery?.counted === false ? 'material' : 'arquivo'}</a> : null}
                           {dup ? <Badge tone="amber">{dup === 1 ? '1 repetida' : `${dup} repetidas`}</Badge> : null}
                           {d.review ? <Badge tone={d.review.rejected ? 'amber' : 'green'}>{plural(d.review.approved, 'aprovada', 'aprovadas')}, {plural(d.review.rejected, 'rejeitada', 'rejeitadas')}</Badge> : task.delivery?.requiresReview ? <Badge tone="gray">Sem conferência</Badge> : null}
-                          {task.delivery?.requiresReview ? (
-                            <button type="button" onClick={() => setReviewing(reviewing === d.id ? null : d.id)} className="ml-auto cursor-pointer font-medium text-accent hover:underline">Conferir</button>
-                          ) : null}
+                          <span className="ml-auto flex items-center gap-3">
+                            {task.delivery?.requiresReview ? (
+                              <button type="button" onClick={() => setReviewing(reviewing === d.id ? null : d.id)} className="cursor-pointer font-medium text-accent hover:underline">Conferir</button>
+                            ) : null}
+                            {!done ? (
+                              <button type="button" onClick={() => run(() => removeDelivery(d.id), 'Registro desfeito')} className="cursor-pointer text-fg-3 hover:text-bad hover:underline">Desfazer</button>
+                            ) : null}
+                          </span>
                         </div>
                         {reviewing === d.id ? (
                           <form
                             className="grid gap-2 border-t border-line-soft p-3"
-                            action={(form) =>
+                            onSubmit={onForm((form) =>
                               run(async () => {
                                 const r = await reviewDelivery(d.id, { approved: Number(form.get('approved') || 0), rejected: Number(form.get('rejected') || 0), note: String(form.get('note') ?? '') });
                                 if (r.ok) setReviewing(null);
                                 return r;
                               }, 'Conferência registrada')
-                            }
+                            )}
                           >
                             <div className="grid grid-cols-2 gap-2">
                               <input name="approved" type="number" min={0} aria-label="Aprovadas" placeholder="Aprovadas" defaultValue={d.review?.approved ?? qty} className={field} />
@@ -411,6 +463,11 @@ export function TaskPanel() {
               </Section>
             ) : null}
 
+            <section className="grid gap-2 border-t border-line-soft pt-5">
+              <h3 className="text-[13px] font-semibold">Descrição</h3>
+              <BlockEditor initial={task.description} onSave={(doc) => saveTaskDescription(task.id, doc)} placeholder="Descreva a tarefa. Digite @ para ligar a um cliente, página ou outra tarefa." />
+            </section>
+
             {task.mentionedIn.length ? (
               <Section title="Mencionada em" count={task.mentionedIn.length}>
                 <ul className="flex flex-wrap gap-1.5">
@@ -436,6 +493,7 @@ export function TaskPanel() {
                       <div className="min-w-0 flex-1 rounded-inner bg-sunken px-3 py-2 text-[13px]">
                         <div className="mb-0.5 text-[12px] text-fg-3">
                           <b className="font-semibold text-fg">{a.who}</b> · {relativeTime(a.at)}
+                          {a.commentId ? <button type="button" onClick={() => run(() => deleteComment(a.commentId!), 'Comentário apagado')} className="ml-2 cursor-pointer text-fg-4 hover:text-bad hover:underline">Apagar</button> : null}
                         </div>
                         <p className="whitespace-pre-wrap">{a.text}</p>
                       </div>
@@ -452,11 +510,11 @@ export function TaskPanel() {
               </ol>
               <form
                 className="grid gap-2"
-                action={() => {
+                onSubmit={onForm(() => {
                   const text = comment;
                   setComment('');
                   run(() => addComment(task.id, text));
-                }}
+                })}
               >
                 <Textarea value={comment} onChange={(e) => setComment(e.target.value)} rows={2} placeholder="Comentar. Use @Nome para avisar alguém." />
                 {comment.trim() ? (

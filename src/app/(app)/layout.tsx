@@ -4,6 +4,7 @@ import { Suspense } from 'react';
 import { CommandPalette } from '@/components/shell/CommandPalette';
 import { Sidebar } from '@/components/shell/Sidebar';
 import { TabBar } from '@/components/shell/TabBar';
+import { NewTaskSheet } from '@/components/views/NewTask';
 import { TaskPanel } from '@/components/views/TaskPanel';
 import { db } from '@/db';
 import { notifications, statuses, tasks } from '@/db/schema';
@@ -27,6 +28,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <CommandPalette />
       <Suspense>
         <TaskPanel />
+        <NewTaskSheet />
       </Suspense>
     </>
   );

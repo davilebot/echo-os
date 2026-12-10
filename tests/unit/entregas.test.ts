@@ -22,7 +22,7 @@ async function readyToDeliver(opts: { icpFrom?: string } = {}) {
   await actAs(LUIZ);
   if (opts.icpFrom) {
     const { versionId } = await openIcpDraft(accountId, '');
-    await saveIcpDraft(versionId!, { criteria: { segmento: { incluir: 'Software' } }, grayArea: '', contactsPerCompany: null, reason: '' });
+    await saveIcpDraft(versionId!, { criteria: { segmento: { incluir: 'Software para empresas' } }, grayArea: '', contactsPerCompany: null, reason: '' });
     await approveIcp(versionId!, { contactId: contact.id, approvedOn: opts.icpFrom, effectiveOn: opts.icpFrom, evidenceUrl: '' });
   }
   const tasks = await tasksOf(accountId);
@@ -40,6 +40,15 @@ async function readyToDeliver(opts: { icpFrom?: string } = {}) {
 const cnpjs = (n: number, start = 0) => Array.from({ length: n }, (_, i) => `${String(70_000_000 + start + i).padStart(8, '0')}000199;Empresa ${start + i}`).join('\n');
 
 describe('entregas parciais', () => {
+  it('a revisão do gestor da primeira entrega só aparece quando a entrega é concluída', async () => {
+    const review = 'Revisar a primeira entrega com o responsável';
+    const { accountId, taskId } = await readyToDeliver({ icpFrom: '2026-11-01' });
+    expect((await tasksOf(accountId)).map((t) => t.title)).not.toContain(review);
+    expect(await recordDelivery(taskId, { deliveredOn: '2026-11-10', quantity: 100, link: '', companies: '' })).toEqual({ ok: true });
+    expect(await completeTask(taskId)).toEqual({ ok: true });
+    expect((await tasksOf(accountId)).map((t) => t.title)).toContain(review);
+  });
+
   it('sem ICP aprovado valendo na data, não registra', async () => {
     const { taskId } = await readyToDeliver();
     const r = await recordDelivery(taskId, { deliveredOn: '2026-12-01', quantity: 40, link: '', companies: '' });

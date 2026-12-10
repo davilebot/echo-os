@@ -29,6 +29,48 @@
       "when": 1796333086461,
       "tag": "0003_entregas_rotinas_e_skills",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796862482652,
+      "tag": "0004_gestor_ve_a_equipe",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796863332516,
+      "tag": "0005_listas_estruturadas",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796873469190,
+      "tag": "0006_vigencia_da_cobranca",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796874610827,
+      "tag": "0007_passo_espera_outra_rotina",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796875446100,
+      "tag": "0008_icp_ligado_ao_passo",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796875978835,
+      "tag": "0009_gestor_edita_a_equipe",
+      "breakpoints": true
     }
   ]
 }

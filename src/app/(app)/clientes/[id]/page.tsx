@@ -8,7 +8,7 @@ import { BlockEditor } from '@/components/editor/BlockEditor';
 import { Icon, type IconName } from '@/components/icons';
 import { Badge, Card, EmptyState, PageHeader } from '@/components/ui';
 import { DueBadge, TaskViews } from '@/components/views/TaskViews';
-import { canSeeAccount, canSeeMoney } from '@/lib/access';
+import { canEditAccount, canSeeAccount, canSeeMoney } from '@/lib/access';
 import { accountDetail, type AccountDetail } from '@/lib/account-detail';
 import { HEALTH_LABEL, STATUS_LABEL, getAccount, type AccountSummary } from '@/lib/accounts';
 import { HEALTH_TONE, STATUS_TONE } from '@/lib/tones';
@@ -18,12 +18,15 @@ import { getMe } from '@/lib/session';
 import { listTasks, taskOptions } from '@/lib/tasks';
 import { RoutineTrack } from '@/components/routines/RoutineTrack';
 import { db } from '@/db';
-import { services as servicesTable } from '@/db/schema';
+import { people as peopleTable, services as servicesTable } from '@/db/schema';
 import { routineTracks } from '@/lib/routine-engine';
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
-import { ClientActions, EditContractButton } from '@/components/clients/ClientForms';
+import { ClientActions, EditContractButton, EditInteractionButton, RenewContractButton } from '@/components/clients/ClientForms';
+import { ContactsCard, EditCompanyButton, InlineListValue } from '@/components/clients/CompanyForms';
+import { customLists, listOptions, type ListOption } from '@/lib/list-options';
+import { canConfigure } from '@/lib/access';
 import { healthSignals, taxonomyValues } from '@/db/schema';
-import { AddService, OwnerSelect, VolumeInput } from './ServiceControls';
+import { AddService, EditItemButton, OwnerSelect, VolumeInput } from './ServiceControls';
 import { IcpActions, type IcpDraftView } from '@/components/clients/IcpForms';
 import { icpHistory, DIMENSIONS, type Criterion, type IcpVersion } from '@/lib/icp';
 
@@ -60,6 +63,8 @@ function Prop({ icon, label, children }: { icon: IconName; label: string; childr
   );
 }
 
+const CHANGE_LABEL: Record<string, string> = { reajuste: 'Reajuste', desconto: 'Desconto', aditivo: 'Aditivo', pausa: 'Pausa', retomada: 'Retomada', renovacao: 'Renovação', encerramento: 'Encerramento' };
+
 export default async function ClientePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ aba?: string }> }) {
   const [{ id: raw }, { aba }] = await Promise.all([params, searchParams]);
   const id = Number(raw);
@@ -71,9 +76,16 @@ export default async function ClientePage({ params, searchParams }: { params: Pr
   const money$ = canSeeMoney(me);
   const today = todayISO();
   const activeContract = detail.contracts.find((c) => c.status === 'ativo');
-  const [taxRows, openSignals] = await Promise.all([
+  const canEdit = await canEditAccount(me, id);
+  const [companyOptions, companyCustom] = await Promise.all([listOptions(['segmento', 'porte', 'origem_conta'], [detail.org.segmentId ?? 0, detail.org.sizeId ?? 0, detail.account.originId ?? 0]), customLists('empresa', [detail.org.id])]);
+  const company = {
+    options: companyOptions as Record<'segmento' | 'porte' | 'origem_conta', ListOption[]>,
+    custom: companyCustom,
+  };
+  const [taxRows, openSignals, team] = await Promise.all([
     db.select({ id: taxonomyValues.id, name: taxonomyValues.label, taxonomy: taxonomyValues.taxonomy }).from(taxonomyValues).where(and(sql`${taxonomyValues.taxonomy} in ('tipo_interacao','motivo_saude')`, eq(taxonomyValues.active, true))).orderBy(asc(taxonomyValues.position)),
     db.select({ id: healthSignals.id, level: healthSignals.level, reason: taxonomyValues.label, note: healthSignals.note }).from(healthSignals).innerJoin(taxonomyValues, eq(taxonomyValues.id, healthSignals.reasonId)).where(and(eq(healthSignals.accountId, id), isNull(healthSignals.resolvedAt))),
+    canEdit ? db.select({ id: peopleTable.id, name: peopleTable.name }).from(peopleTable).where(and(eq(peopleTable.active, true), eq(peopleTable.kind, 'humano'))).orderBy(asc(peopleTable.name)) : [],
   ]);
 
   return (
@@ -90,6 +102,7 @@ export default async function ClientePage({ params, searchParams }: { params: Pr
           <>
             <Badge tone={STATUS_TONE[summary.status]} dot>{STATUS_LABEL[summary.status]}</Badge>
             <Badge tone={HEALTH_TONE[summary.health]}>Saúde: {HEALTH_LABEL[summary.health]}</Badge>
+            <EditCompanyButton accountId={id} value={{ ...detail.org, originId: detail.account.originId, ownerId: detail.account.ownerId }} people={team} options={company.options} custom={company.custom.lists} chosen={company.custom.chosen[detail.org.id] ?? {}} canConfigure={canConfigure(me)} />
             <ClientActions accountId={id} types={taxRows.filter((t) => t.taxonomy === 'tipo_interacao')} reasons={taxRows.filter((t) => t.taxonomy === 'motivo_saude')} signals={openSignals} />
           </>
         }
@@ -109,7 +122,8 @@ export default async function ClientePage({ params, searchParams }: { params: Pr
             <Prop icon="contrato" label="Contrato">
               {activeContract ? (
                 <>
-                  até {shortDate(activeContract.endOn)} {activeContract.autoRenew ? <span className="text-fg-3">· renova sozinho</span> : <span className="text-bad">· sem renovação automática</span>}
+                  {activeContract.endOn ? <>até {shortDate(activeContract.endOn)} </> : 'sem data de fim '}
+                  {activeContract.autoRenew ? <span className="text-fg-3">· renova sozinho</span> : activeContract.endOn ? <span className="text-bad">· sem renovação automática</span> : null}
                 </>
               ) : (
                 <span className="text-fg-4">Sem contrato ativo</span>
@@ -118,11 +132,18 @@ export default async function ClientePage({ params, searchParams }: { params: Pr
           </div>
           <div>
             <Prop icon="empresa" label="CNPJ"><span className="tabular-nums">{cnpjLabel(detail.org.cnpj)}</span></Prop>
-            <Prop icon="alvo" label="Segmento">{detail.segment ?? <span className="text-fg-4">Sem segmento</span>}</Prop>
-            <Prop icon="inicio" label="Cidade">{detail.org.city ? `${detail.org.city}, ${detail.org.uf}` : <span className="text-fg-4">Sem cidade</span>}</Prop>
+            <Prop icon="alvo" label="Segmento"><InlineListValue accountId={id} list="segmento" name="segmento" options={company.options.segmento} value={detail.org.segmentId} empty="Sem segmento" /></Prop>
+            <Prop icon="pessoas" label="Porte"><InlineListValue accountId={id} list="porte" name="porte" options={company.options.porte} value={detail.org.sizeId} empty="Sem porte" /></Prop>
+            <Prop icon="inicio" label="Cidade">{detail.org.city ? [detail.org.city, detail.org.uf].filter(Boolean).join(', ') : <span className="text-fg-4">Sem cidade</span>}</Prop>
+            <Prop icon="link" label="Como chegou"><InlineListValue accountId={id} list="origem_conta" name="como chegou" options={company.options.origem_conta} value={detail.account.originId} empty="Sem origem" /></Prop>
+            {company.custom.lists.map((l) => (
+              <Prop key={l.key} icon="lista" label={l.name}><InlineListValue accountId={id} list={l.key} name={l.name} options={l.options} value={company.custom.chosen[detail.org.id]?.[l.key]} empty="Sem valor" /></Prop>
+            ))}
             <Prop icon="conversas" label="Último contato">{summary.lastContactDays === null ? <span className="text-fg-4">Nunca</span> : summary.lastContactDays === 0 ? 'Hoje' : `Há ${plural(summary.lastContactDays, 'dia', 'dias')}`}</Prop>
           </div>
         </section>
+
+        <SetupCard id={id} detail={detail} />
 
         <nav aria-label="Seções do cliente" className="-mx-4 flex gap-1 overflow-x-auto px-4 md:mx-0 md:px-0">
           {TABS.map((t) => {
@@ -208,7 +229,7 @@ export default async function ClientePage({ params, searchParams }: { params: Pr
           <div className="grid gap-6">
             <section className="grid gap-3">
               <h2 className="caps px-1">Interações</h2>
-              <Interactions items={detail.interactions} />
+              <Interactions items={detail.interactions} types={taxRows.filter((t) => t.taxonomy === 'tipo_interacao')} />
             </section>
             <section className="grid gap-3">
               <h2 className="caps px-1">Conexões</h2>
@@ -237,7 +258,7 @@ async function TasksTab({ id, projectId }: { id: number; projectId?: number }) {
   return <TaskViews rows={rows} options={options} showAccount={false} projectId={projectId} storageKey={`conta:${id}`} />;
 }
 
-function Interactions({ items }: { items: AccountDetail['interactions'] }) {
+function Interactions({ items, types }: { items: AccountDetail['interactions']; types: Array<{ id: number; name: string }> }) {
   if (!items.length) return <EmptyState icon="conversas" title="Nenhuma interação" description="Reuniões, ligações e mensagens importantes ficam aqui, cada uma com ata e próximo passo." />;
   return (
     <ol className="grid gap-3">
@@ -249,6 +270,7 @@ function Interactions({ items }: { items: AccountDetail['interactions'] }) {
               <Badge tone={future ? 'blue' : 'gray'}>{i.type}</Badge>
               <span>{future ? 'Agendada para ' : ''}{new Date(i.at).toLocaleString('pt-BR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' })}</span>
               {i.durationMin ? <span>· {i.durationMin} min</span> : null}
+              <span className="ml-auto"><EditInteractionButton id={i.id} types={types} value={{ typeId: types.find((t) => t.name === i.type)?.id ?? types[0]?.id ?? 0, at: new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date(i.at)), title: i.title, summary: i.summary ?? '', nextStep: i.nextStep ?? '' }} /></span>
             </div>
             <p className="mt-1.5 text-[14.5px] font-semibold">{i.title}</p>
             {i.summary ? <p className="mt-1 text-[13px] text-fg-2">{i.summary}</p> : null}
@@ -266,7 +288,21 @@ async function Overview({ id, summary, detail, me }: { id: number; summary: Acco
   const notes = detail.notes.find((p) => p.kind === 'nota') ?? null;
   const next = detail.interactions.filter((i) => new Date(i.at).getTime() > Date.now()).at(-1);
   const last = detail.interactions.find((i) => new Date(i.at).getTime() <= Date.now());
+  // A agenda também conta as reuniões e contatos que vêm da rotina, não só as conversas registradas.
+  const [meetings] = await Promise.all([
+    db.execute<{ title: string; due: string | null; done: string | null }>(sql`
+      (select t.title, t.due_on::text as due, null as done from tasks t join projects p on p.id = t.project_id join task_types y on y.id = t.type_id join statuses s on s.id = t.status_id
+        where p.account_id = ${id} and y.icon = 'reuniao' and s.category not in ('concluido', 'cancelado') and t.due_on is not null order by t.due_on limit 1)
+      union all
+      (select t.title, null, t.completed_at::text from tasks t join projects p on p.id = t.project_id join task_types y on y.id = t.type_id
+        where p.account_id = ${id} and y.icon in ('reuniao', 'conversas', 'pessoas') and t.completed_at is not null order by t.completed_at desc limit 1)`).then((r) => [...r]),
+  ]);
+  const nextTask = meetings.find((m) => m.due);
+  const lastTask = meetings.find((m) => m.done);
+  const useNextTask = nextTask && (!next || nextTask.due! < next.at.toISOString().slice(0, 10));
+  const useLastTask = lastTask && (!last || new Date(lastTask.done!) > new Date(last.at));
   const a = detail.account;
+  const [lists, contactLists] = await Promise.all([listOptions(['cargo'], detail.contacts.map((c) => c.titleId ?? 0)), customLists('contato', detail.contacts.map((c) => c.id))]);
 
   return (
     <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
@@ -319,11 +355,13 @@ async function Overview({ id, summary, detail, me }: { id: number; summary: Acco
           <div className="grid gap-3 text-[13px]">
             <div>
               <p className="text-[12px] text-fg-3">Próxima</p>
-              {next ? <p className="font-medium">{next.title} <span className="font-normal text-fg-3">· {shortDate(String(next.at.toISOString()).slice(0, 10))}</span></p> : <p className="text-fg-4">Nada marcado</p>}
+              {useNextTask ? <p className="font-medium">{nextTask.title} <span className="font-normal text-fg-3">· {shortDate(nextTask.due!)}</span></p> : next ? <p className="font-medium">{next.title} <span className="font-normal text-fg-3">· {shortDate(String(next.at.toISOString()).slice(0, 10))}</span></p> : <p className="text-fg-4">Nada marcado</p>}
             </div>
             <div>
               <p className="text-[12px] text-fg-3">Última</p>
-              {last ? (
+              {useLastTask ? (
+                <p className="font-medium">{lastTask.title} <span className="font-normal text-fg-3">· {relativeTime(new Date(lastTask.done!))}</span></p>
+              ) : last ? (
                 <>
                   <p className="font-medium">{last.title} <span className="font-normal text-fg-3">· {relativeTime(last.at)}</span></p>
                   {last.nextStep ? <p className="mt-0.5 text-fg-2">Próximo passo: {last.nextStep}</p> : null}
@@ -337,13 +375,13 @@ async function Overview({ id, summary, detail, me }: { id: number; summary: Acco
 
         <Card title="Serviços" padded={false} actions={<Link href={`/clientes/${id}?aba=servicos`} className="text-[12.5px] text-fg-3 hover:text-fg">Rotinas</Link>}>
           <ul className="p-1.5">
-            {detail.projects.map((p) => (
+            {detail.projects.filter((p) => p.status === 'ativo').map((p) => (
               <li key={p.id}>
                 <Link href={`/projetos/${p.id}`} className="flex min-h-11 items-center gap-3 rounded-inner px-3 hover:bg-hover">
                   <Icon name="espaco" className="size-4 text-fg-3" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[13.5px] font-medium">{p.name}</span>
-                    <span className="block text-[12px] text-fg-3">{p.owner ?? 'Sem responsável'} · {p.open} abertas de {p.total}</span>
+                    <span className="block text-[12px] text-fg-3">{p.owner ?? 'Sem responsável'} · {p.total ? `${p.open} abertas de ${p.total}` : 'serviço sem rotina, as tarefas entram à mão'}</span>
                   </span>
                 </Link>
               </li>
@@ -352,18 +390,7 @@ async function Overview({ id, summary, detail, me }: { id: number; summary: Acco
         </Card>
 
         <Card title="Pessoas do cliente" padded={false}>
-          <ul className="p-1.5">
-            {detail.contacts.map((c) => (
-              <li key={c.id} className="flex min-h-11 items-center gap-3 px-3">
-                <span className="grid size-7 shrink-0 place-items-center rounded-full bg-[#d8e3f0] text-[10.5px] font-semibold text-[#27415f]">{c.name.split(' ').map((p) => p[0]).slice(0, 2).join('')}</span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] font-medium">{c.name}</span>
-                  <span className="block truncate text-[12px] text-fg-3">{c.roles.map((r) => ROLE_LABEL[r]).join(', ') || c.title}</span>
-                  {c.email || c.phone ? <span className="block truncate text-[12px] text-fg-4">{[c.email, c.phone].filter(Boolean).join(' · ')}</span> : null}
-                </span>
-              </li>
-            ))}
-          </ul>
+          <ContactsCard accountId={id} contacts={detail.contacts} cargos={lists.cargo} custom={contactLists.lists} chosen={contactLists.chosen} canConfigure={canConfigure(me)} roleLabel={ROLE_LABEL} />
         </Card>
 
         {detail.mentionedIn.length ? (
@@ -421,22 +448,26 @@ async function ServicesTab({ id, detail, money$, today, me }: { id: number; deta
   ]);
   const people = options.people;
   const items = detail.contracts.flatMap((c) => c.items.map((i) => ({ ...i, contract: c })));
-  const tracks = await Promise.all(detail.projects.filter((p) => p.contractItemId).map(async (p) => ({ project: p, tracks: await routineTracks(db, p.id) })));
+  // Serviço tirado do contrato (fim antes do início) some da ficha junto com a rotina dele.
+  const removed = new Set(items.filter((i) => i.endOn && i.endOn < i.startOn).map((i) => i.id));
+  const tracks = await Promise.all(detail.projects.filter((p) => p.contractItemId && !removed.has(p.contractItemId)).map(async (p) => ({ project: p, tracks: await routineTracks(db, p.id) })));
   return (
     <div className="grid gap-5">
       {detail.contracts.length ? null : <EmptyState icon="contrato" title="Sem contrato" description="Este cliente ainda não tem contrato. Ele nasce junto com o cliente, em Novo cliente." />}
       {detail.contracts.map((c) => {
-        const monthly = c.items.filter((i) => i.billing === 'mensal' && (!i.endOn || i.endOn >= today)).reduce((sum, i) => sum + i.amountCents, 0);
+        const monthly = c.items.filter((i) => i.billing === 'mensal' && (!i.endOn || (i.endOn >= today && i.endOn >= i.startOn))).reduce((sum, i) => sum + i.amountCents, 0);
         const canEdit = me.role === 'diretoria' || detail.account.ownerId === me.id;
+        // Upsell só oferece o que o contrato ainda não tem.
+        const addable = catalog.filter((sv) => !c.items.some((i) => i.service === sv.name && (!i.endOn || i.endOn >= today)));
         return (
           <Card
             key={c.id}
             title={<span className="flex items-center gap-3">Contrato<Badge tone={c.status === 'ativo' ? 'green' : c.status === 'pausado' ? 'amber' : 'gray'} dot>{c.status === 'ativo' ? 'Ativo' : c.status === 'pausado' ? 'Pausado' : c.status === 'encerrado' ? 'Encerrado' : 'Rascunho'}</Badge></span>}
-            actions={canEdit ? <EditContractButton contractId={c.id} status={c.status} value={{ startOn: c.startOn, endOn: c.endOn, autoRenew: c.autoRenew, billingDay: c.billingDay, loyaltyMonths: c.loyaltyMonths, adjustIndex: c.adjustIndex, adjustMonth: c.adjustMonth, documentUrl: c.documentUrl }} /> : null}
+            actions={canEdit ? <div className="flex gap-2">{c.endOn && c.status === 'ativo' && daysBetween(today, c.endOn) <= 60 ? <RenewContractButton contractId={c.id} endOn={c.endOn} /> : null}<EditContractButton contractId={c.id} status={c.status} value={{ startOn: c.startOn, endOn: c.endOn, autoRenew: c.autoRenew, billingDay: c.billingDay, loyaltyMonths: c.loyaltyMonths, adjustIndex: c.adjustIndex, adjustMonth: c.adjustMonth, documentUrl: c.documentUrl }} /></div> : null}
             footer={
               money$ && c.status === 'ativo' ? (
                 <span>
-                  Cada serviço mensal vira uma cobrança prevista {c.billingDay ? `todo dia ${c.billingDay}` : 'todo mês (dia 10 até você definir o dia de cobrança)'} no{' '}
+                  O mês de cada serviço conta da data em que ele começou (começou dia 15, vai de 15 a 14). A cobrança vence {c.billingDay ? `no dia ${c.billingDay} que cai dentro desse mês` : 'no primeiro dia desse mês, até você definir o dia de cobrança'} e aparece no{' '}
                   <Link href="/financeiro/receber" className="font-medium text-accent hover:underline">Financeiro</Link>.
                 </span>
               ) : c.status === 'pausado' ? 'Pausado: não gera cobrança nem conta na mensalidade enquanto estiver assim.' : null
@@ -445,12 +476,13 @@ async function ServicesTab({ id, detail, money$, today, me }: { id: number; deta
             <h3 className="mb-3 text-[13px] font-semibold">Serviços e valores</h3>
             {c.items.length ? (
               <ul className="grid gap-2 text-[13.5px]">
-                {c.items.map((i) => (
+                {c.items.filter((i) => !i.endOn || i.endOn >= i.startOn).map((i) => (
                   <li key={i.id} className="flex flex-wrap items-baseline gap-x-4 gap-y-1 rounded-inner bg-sunken px-4 py-3">
                     <b className="min-w-0 flex-1 font-medium">{i.service}</b>
                     <span className="text-fg-3">desde {shortDate(i.startOn)}{i.endOn ? ` até ${shortDate(i.endOn)}` : ''}</span>
                     {money$ ? <span className="tabular-nums">{money(i.amountCents)} <span className="text-fg-3">{BILLING_LABEL[i.billing]}</span></span> : null}
                     {i.unit ? <VolumeInput itemId={i.id} volume={i.volume} unit={i.unit} /> : null}
+                    {canEdit && money$ && c.status === 'ativo' ? <EditItemButton itemId={i.id} service={i.service} amountCents={i.amountCents} startOn={i.startOn} endOn={i.endOn} /> : null}
                   </li>
                 ))}
               </ul>
@@ -463,11 +495,11 @@ async function ServicesTab({ id, detail, money$, today, me }: { id: number; deta
                 <b className="font-display text-[19px] font-semibold tabular-nums">{money(monthly)}</b>
               </p>
             ) : null}
-            {canEdit && c.status === 'ativo' ? <div className="mt-4"><AddService accountId={id} ownerId={detail.account.ownerId} services={catalog} people={people} /></div> : null}
+            {canEdit && c.status === 'ativo' && addable.length ? <div className="mt-4"><AddService accountId={id} ownerId={detail.account.ownerId} services={addable} people={people} /></div> : null}
             <h3 className="mt-8 mb-1 text-[13px] font-semibold">Condições</h3>
             <div className="grid gap-x-10 md:grid-cols-2">
               <div>
-                <Prop icon="calendario" label="Vigência">{shortDate(c.startOn)} até {c.endOn ? shortDate(c.endOn) : 'sem data'}</Prop>
+                <Prop icon="calendario" label="Vigência">{c.endOn ? `${shortDate(c.startOn)} até ${shortDate(c.endOn)}` : `desde ${shortDate(c.startOn)}, sem data de fim`}</Prop>
                 <Prop icon="setas" label="Renovação">{c.autoRenew ? 'Automática' : 'Manual'}</Prop>
                 <Prop icon="relogio" label="Fidelidade">{c.loyaltyMonths ? `${c.loyaltyMonths} meses` : 'Sem fidelidade'}</Prop>
               </div>
@@ -485,7 +517,7 @@ async function ServicesTab({ id, detail, money$, today, me }: { id: number; deta
                   {c.changes.map((ch) => (
                     <li key={ch.id} className="flex flex-wrap gap-3">
                       <span className="w-20 text-fg-3 tabular-nums">{shortDate(ch.on)}</span>
-                      <b className="font-medium capitalize">{ch.kind}</b>
+                      <b className="font-medium">{CHANGE_LABEL[ch.kind] ?? ch.kind}</b>
                       {money$ && ch.before !== null ? <span className="tabular-nums">{money(ch.before)} para {money(ch.after)}</span> : null}
                       {ch.note ? <span className="text-fg-3">{ch.note}</span> : null}
                     </li>
@@ -497,7 +529,7 @@ async function ServicesTab({ id, detail, money$, today, me }: { id: number; deta
         );
       })}
       {items.length ? <h2 className="mt-4 px-1 font-display text-[19px] font-semibold tracking-[-0.02em]">Rotinas de cada serviço</h2> : null}
-      {items.map((i) => {
+      {items.filter((i) => !removed.has(i.id)).map((i) => {
         const pj = tracks.find((t) => t.project.contractItemId === i.id);
         return (
           <section key={i.id} className="overflow-hidden rounded-card bg-surface shadow-surface">
@@ -635,5 +667,31 @@ async function IcpTab({ id, contacts }: { id: number; contacts: Array<{ id: numb
         </Card>
       ) : null}
     </div>
+  );
+}
+
+/** O que falta para o cliente rodar sozinho. Some quando tudo está preenchido. */
+function SetupCard({ id, detail }: { id: number; detail: AccountDetail }) {
+  const active = detail.contracts.filter((c) => c.status === 'ativo');
+  const steps = [
+    ...active.flatMap((c) => c.items.filter((i) => i.unit && !i.volume && !(i.endOn && i.endOn < i.startOn)).map((i) => ({ key: `v${i.id}`, label: `Definir quantas ${i.unit} o ${i.short} entrega por ciclo`, href: `/clientes/${id}?aba=servicos` }))),
+    ...active.filter((c) => !c.billingDay).map((c) => ({ key: `d${c.id}`, label: 'Definir o dia de cobrança do contrato', href: `/clientes/${id}?aba=servicos` })),
+    ...(detail.contacts.length ? [] : [{ key: 'p', label: 'Adicionar as pessoas do cliente (quem decide, quem aprova o ICP)', href: `/clientes/${id}` }]),
+  ];
+  if (!steps.length) return null;
+  return (
+    <section className="rounded-card bg-accent-soft px-5 py-4">
+      <h2 className="text-[13.5px] font-semibold">Para começar</h2>
+      <ul className="mt-2 grid gap-1.5 text-[13px]">
+        {steps.map((st) => (
+          <li key={st.key}>
+            <Link href={st.href} scroll={false} className="inline-flex items-center gap-2 hover:underline">
+              <span className="size-1.5 rounded-full bg-accent" />
+              {st.label}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

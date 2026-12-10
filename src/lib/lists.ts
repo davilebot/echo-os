@@ -7,13 +7,13 @@ import type { TaxonomyKey } from '@/db/schema';
  */
 export const SYSTEM_LISTS: Array<{ key: TaxonomyKey; name: string; description: string; group: ListGroup }> = [
   { key: 'segmento', name: 'Segmentos', description: 'Segmento da empresa cliente. Usado no cadastro do cliente, nos filtros da carteira e no ICP.', group: 'clientes' },
-  { key: 'porte', name: 'Portes', description: 'Tamanho da empresa por número de funcionários.', group: 'clientes' },
-  { key: 'regiao', name: 'Regiões', description: 'Estados e regiões usados no ICP.', group: 'clientes' },
-  { key: 'origem_conta', name: 'Origens de cliente', description: 'Por qual canal o cliente chegou.', group: 'clientes' },
+  { key: 'porte', name: 'Portes', description: 'Tamanho da empresa por número de funcionários. Usado na ficha do cliente e no ICP.', group: 'clientes' },
+  { key: 'regiao', name: 'Regiões', description: 'Regiões com os estados dentro delas. Usado no ICP.', group: 'clientes' },
+  { key: 'origem_conta', name: 'Origens de cliente', description: 'Por qual canal o cliente chegou. Usado na ficha do cliente.', group: 'clientes' },
   { key: 'motivo_saude', name: 'Motivos de saúde', description: 'Motivo de um sinal de atenção ou risco na conta.', group: 'clientes' },
   { key: 'tipo_interacao', name: 'Tipos de interação', description: 'Como foi o contato registrado com o cliente.', group: 'clientes' },
   { key: 'motivo_encerramento', name: 'Motivos de encerramento', description: 'Por que um contrato foi encerrado.', group: 'clientes' },
-  { key: 'cargo', name: 'Cargos', description: 'Cargos de quem a Echo prospecta, usados no ICP.', group: 'icp' },
+  { key: 'cargo', name: 'Cargos', description: 'Cargos das pessoas dos clientes e de quem a Echo prospecta. Cada cargo tem área e senioridade. Usado nos contatos e no ICP.', group: 'icp' },
   { key: 'area', name: 'Áreas', description: 'Áreas da empresa prospectada, usadas no ICP.', group: 'icp' },
   { key: 'senioridade', name: 'Senioridades', description: 'Nível hierárquico, usado no ICP.', group: 'icp' },
   { key: 'motivo_rejeicao', name: 'Motivos de rejeição', description: 'Por que um item entregue foi recusado.', group: 'entregas' },
@@ -44,4 +44,19 @@ export function listKey(name: string) {
       .replace(/^_+|_+$/g, '')
       .slice(0, 40) || 'lista'
   );
+}
+
+/** Para comparar valores digitados: sem acento, sem caixa, espaços únicos. */
+export const sameText = (text: string) =>
+  text
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+
+/** Acha o valor pelo nome ou por um apelido. */
+export function findValue<T extends { label: string; aliases: string[] }>(values: T[], text: string): T | undefined {
+  const wanted = sameText(text);
+  return values.find((v) => sameText(v.label) === wanted) ?? values.find((v) => v.aliases.some((a) => sameText(a) === wanted));
 }

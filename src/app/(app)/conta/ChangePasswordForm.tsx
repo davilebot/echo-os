@@ -4,11 +4,12 @@ import { useActionState } from 'react';
 
 import { changeMyPassword } from '@/app/actions';
 import { Button, Field, Input } from '@/components/ui';
+import { onForm } from '@/components/form-submit';
 
 export function ChangePasswordForm() {
   const [state, action, pending] = useActionState(changeMyPassword, null);
   return (
-    <form action={action} key={state?.ok ? 'ok' : 'form'} className="grid gap-4">
+    <form onSubmit={onForm(action)} key={state?.ok ? 'ok' : 'form'} className="grid gap-4">
       <Field label="Senha atual" htmlFor="current">
         <Input id="current" name="current" type="password" autoComplete="current-password" required />
       </Field>

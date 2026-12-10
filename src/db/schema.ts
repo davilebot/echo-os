@@ -7,6 +7,7 @@ import {
   index,
   integer,
   jsonb,
+  type AnyPgColumn,
   pgTable,
   serial,
   smallint,
@@ -119,11 +120,20 @@ export type TaxonomyKey =
  * As listas em si. As de sistema nascem com o banco (a chave é usada no
  * código); as livres a diretoria cria em Ajustes. O nome de todas é editável.
  */
+/** Campo que cada valor de uma lista pode ter. `lista` guarda o id de um valor de outra lista. */
+export type ListField = { key: string; label: string; type: 'texto' | 'numero' | 'lista'; list?: string };
+/** Onde uma lista criada em Ajustes aparece como campo. As de sistema já têm lugar no código. */
+export type ListTarget = 'empresa' | 'contato';
+
 export const taxonomies = pgTable('taxonomies', {
   key: text('key').primaryKey(),
   name: text('name').notNull(),
   description: text('description'),
   system: boolean('system').notNull().default(false),
+  /** Valores podem ficar dentro de outro da mesma lista (Sul › PR, Indústria › Metalurgia). */
+  nested: boolean('nested').notNull().default(false),
+  fields: jsonb('fields').$type<ListField[]>().notNull().default(sql`'[]'::jsonb`),
+  appliesTo: text('applies_to').$type<ListTarget>(),
   position: integer('position').notNull().default(0),
   createdAt: created(),
 });
@@ -137,11 +147,33 @@ export const taxonomyValues = pgTable(
       .notNull()
       .references(() => taxonomies.key, { onUpdate: 'cascade' }),
     label: text('label').notNull(),
-    parentId: integer('parent_id'),
+    description: text('description'),
+    /** Outros jeitos de escrever o mesmo valor. Casam no ICP e na importação; quem é mesclado vira apelido. */
+    aliases: text('aliases').array().notNull().default(sql`'{}'::text[]`),
+    parentId: integer('parent_id').references((): AnyPgColumn => taxonomyValues.id),
+    /** Respostas aos campos da lista, pela chave do campo. */
+    attrs: jsonb('attrs').$type<Record<string, string | number>>().notNull().default(sql`'{}'::jsonb`),
     position: integer('position').notNull().default(0),
     active: boolean('active').notNull().default(true),
   },
   (t) => [uniqueIndex('taxonomy_label').on(t.taxonomy, t.label)],
+);
+
+/** Valor escolhido numa lista criada em Ajustes, para uma empresa ou um contato. Um por lista. */
+export const recordValues = pgTable(
+  'record_values',
+  {
+    id: serial('id').primaryKey(),
+    entity: text('entity').$type<ListTarget>().notNull(),
+    entityId: integer('entity_id').notNull(),
+    taxonomy: text('taxonomy')
+      .notNull()
+      .references(() => taxonomies.key, { onUpdate: 'cascade' }),
+    valueId: integer('value_id')
+      .notNull()
+      .references(() => taxonomyValues.id),
+  },
+  (t) => [uniqueIndex('record_value_per_list').on(t.entity, t.entityId, t.taxonomy)],
 );
 
 /* ============================================================================
@@ -171,7 +203,9 @@ export const contacts = pgTable('contacts', {
   id: serial('id').primaryKey(),
   organizationId: integer('organization_id').notNull().references(() => organizations.id),
   name: text('name').notNull(),
+  /** Como o cargo foi escrito. O cargo da lista (`titleId`) é o que filtra e cruza com o ICP. */
   title: text('title'),
+  titleId: integer('title_id').references(() => taxonomyValues.id),
   email: text('email'),
   phone: text('phone'),
   linkedin: text('linkedin'),
@@ -413,6 +447,10 @@ export const templateSteps = pgTable('template_steps', {
   delayDays: integer('delay_days').notNull().default(0),
   /** Decisão: para onde vai no "não" (vazio encerra). Repetir: para onde volta. */
   jumpToStepId: integer('jump_to_step_id'),
+  /** Passo de outra rotina do mesmo serviço que precisa estar concluído antes deste começar (ex.: revisar a primeira entrega espera a entrega). */
+  waitForStepId: integer('wait_for_step_id'),
+  /** Ligação do passo com o ICP do cliente: montar (a tarefa abre o ICP) ou aprovar (a decisão se responde quando o ICP é aprovado). */
+  icpRole: text('icp_role').$type<'montar' | 'aprovar'>(),
   endsOnboarding: boolean('ends_onboarding').notNull().default(false),
   /** Passo em paralelo: conta do mesmo ponto que o passo anterior e a rotina segue sem esperar por ele. */
   parallel: boolean('parallel').notNull().default(false),
@@ -511,7 +549,7 @@ export const timeEntries = pgTable('time_entries', {
   minutes: integer('minutes').notNull(),
 });
 
-export type EntityType = 'conta' | 'contrato' | 'tarefa' | 'projeto' | 'pagina' | 'contato' | 'pessoa' | 'interacao' | 'entrega' | 'organizacao' | 'lancamento' | 'recorrencia' | 'lista';
+export type EntityType = 'conta' | 'contrato' | 'tarefa' | 'projeto' | 'pagina' | 'contato' | 'pessoa' | 'interacao' | 'entrega' | 'organizacao' | 'lancamento' | 'recorrencia' | 'lista' | 'papel';
 
 export const comments = pgTable(
   'comments',
@@ -698,6 +736,9 @@ export const ledgerEntries = pgTable(
     amountCents: cents('amount_cents').notNull(),
     accrualMonth: date('accrual_month').notNull(),
     dueOn: date('due_on').notNull(),
+    /** Mês de vigência da cobrança de contrato (aniversário: 15/07 a 14/08). */
+    periodStart: date('period_start'),
+    periodEnd: date('period_end'),
     /** Conta financeira prevista (de onde sai ou para onde entra). */
     finAccountId: integer('fin_account_id').references(() => finAccounts.id),
     accountId: integer('account_id').references(() => accounts.id),

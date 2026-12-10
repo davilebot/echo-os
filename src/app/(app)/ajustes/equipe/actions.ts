@@ -4,8 +4,9 @@ import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 
 import { db } from '@/db';
-import { auditLog, departments, memberships, people, projects, projectTemplates, roles, services, statuses, tasks, templateSteps } from '@/db/schema';
+import { auditLog, departments, memberships, people, permissions, projects, projectTemplates, roles, services, statuses, tasks, templateSteps } from '@/db/schema';
 import { canConfigure } from '@/lib/access';
+import { REACH_LABEL, type Reach } from '@/lib/reach';
 import { baseUrl, newToken } from '@/lib/access-links';
 import { todayISO } from '@/lib/format';
 import { getMe } from '@/lib/session';
@@ -186,6 +187,25 @@ export async function setActive(personId: number, active: boolean): Promise<Resu
   if (personId === me.id) return { ok: false, error: 'Você não pode desativar o seu próprio acesso.' };
   await db.update(people).set({ active, sessionVersion: sql`${people.sessionVersion} + 1`, ...(active ? {} : { setupTokenHash: null, setupTokenExpiresAt: null }) }).where(eq(people.id, personId));
   await db.insert(auditLog).values({ entityType: 'pessoa', entityId: personId, field: active ? 'reativada' : 'desativada', actorId: me.id });
+  revalidatePath('/', 'layout');
+  return { ok: true };
+}
+
+/** Até onde um papel enxerga clientes, projetos e tarefas. A diretoria sempre vê tudo. */
+export async function setReach(roleId: number, reach: Reach, action: 'ver' | 'editar' = 'ver'): Promise<Result> {
+  const me = await getMe();
+  if (!canConfigure(me)) return { ok: false, error: 'Só a diretoria mexe nos acessos.' };
+  if (!(reach in REACH_LABEL)) return { ok: false, error: 'Alcance inválido.' };
+  const [role] = await db.select().from(roles).where(eq(roles.id, roleId));
+  if (!role || role.key === 'diretoria') return { ok: false, error: 'Papel inválido.' };
+  if (action !== 'ver' && action !== 'editar') return { ok: false, error: 'Permissão inválida.' };
+  const where = and(eq(permissions.roleId, roleId), eq(permissions.resource, 'conta'), eq(permissions.action, action));
+  const [before] = await db.select({ scope: permissions.scope }).from(permissions).where(where);
+  await db.transaction(async (tx) => {
+    await tx.delete(permissions).where(where);
+    await tx.insert(permissions).values({ roleId, resource: 'conta', action, scope: reach });
+    await tx.insert(auditLog).values({ entityType: 'papel', entityId: roleId, field: action === 'ver' ? 'alcance' : 'alcance_editar', before: (before?.scope ?? null) as never, after: reach as never, actorId: me.id });
+  });
   revalidatePath('/', 'layout');
   return { ok: true };
 }
