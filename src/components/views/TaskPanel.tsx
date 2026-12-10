@@ -12,7 +12,7 @@ import { Icon } from '@/components/icons';
 import { useToast } from '@/components/toast';
 import { Badge, Button, ProgressBar, Select, Textarea } from '@/components/ui';
 import { recordDelivery, reviewDelivery } from '@/app/(app)/delivery-actions';
-import { cnpjLabel, dueLabel, initials, isFullDate, plural, relativeTime, shiftedNote, shortDate } from '@/lib/format';
+import { cnpjLabel, dueLabel, initials, isFullDate, plural, relativeTime, shiftedNote, shortDate, todayISO } from '@/lib/format';
 import { onForm } from '@/components/form-submit';
 
 type Result = { ok: true } | { ok: false; error: string };
@@ -362,16 +362,18 @@ export function TaskPanel() {
                       run(async () => {
                         const q = String(form.get('quantity') ?? '').trim();
                         const r = await recordDelivery(task.id, { deliveredOn: String(form.get('deliveredOn')), quantity: q ? Number(q) : null, link: String(form.get('link') ?? ''), companies: String(form.get('companies') ?? ''), topic: String(form.get('topic') ?? ''), requestKey: String(form.get('requestKey') ?? '') });
-                        if (r.ok) setDelivering(false);
-                        return r;
-                      }, task.delivery?.counted ? 'Parcial registrada' : 'Sessão registrada')
+                        if (!r.ok) return r;
+                        setDelivering(false);
+                        // Registrar e concluir num clique só: o caso comum de quem fecha o ciclo ou fez a sessão.
+                        return form.get('finish') ? completeTask(task.id) : r;
+                      }, form.get('finish') ? 'Registrado e concluído' : task.delivery?.counted ? 'Parcial registrada' : 'Sessão registrada')
                     )}
                   >
                     <input type="hidden" name="requestKey" defaultValue={crypto.randomUUID()} />
                     {task.delivery.counted ? (
                       <>
                         <div className="grid gap-2 sm:grid-cols-[150px_120px_1fr]">
-                          <input name="deliveredOn" type="date" aria-label="Data da entrega" required defaultValue={new Date().toISOString().slice(0, 10)} className={field} />
+                          <input name="deliveredOn" type="date" aria-label="Data da entrega" required defaultValue={todayISO()} className={field} />
                           <input name="quantity" type="number" min={1} aria-label={`Quantidade de ${task.delivery.unit}`} placeholder="Quantidade" className={field} />
                           <input name="link" type="url" aria-label="Link do arquivo" placeholder="Link do arquivo (https://)" className={field} />
                         </div>
@@ -379,7 +381,7 @@ export function TaskPanel() {
                       </>
                     ) : (
                       <div className="grid gap-2 sm:grid-cols-[150px_1fr]">
-                        <input name="deliveredOn" type="date" aria-label="Data em que aconteceu" required defaultValue={new Date().toISOString().slice(0, 10)} className={field} />
+                        <input name="deliveredOn" type="date" aria-label="Data em que aconteceu" required defaultValue={todayISO()} className={field} />
                         <input name="topic" required aria-label="Tema tratado" placeholder="Tema tratado" className={field} />
                         <input name="link" type="url" aria-label="Link do material" placeholder="Link do material usado (https://)" className={cx(field, 'sm:col-span-2')} />
                       </div>
@@ -387,7 +389,8 @@ export function TaskPanel() {
                     {task.delivery.requiresIcp ? <p className="text-[12px] text-fg-3">A parcial fica ligada ao ICP aprovado que valia na data da entrega.</p> : null}
                     <div className="flex justify-end gap-2">
                       <Button variant="ghost" onClick={() => setDelivering(false)}>Cancelar</Button>
-                      <Button type="submit" disabled={pending}>Registrar</Button>
+                      <Button type="submit" variant="secondary" disabled={pending}>Registrar</Button>
+                      <Button type="submit" name="finish" value="1" disabled={pending || required > 0} title={required ? 'Falta item obrigatório do checklist' : undefined}>Registrar e concluir</Button>
                     </div>
                   </form>
                 ) : null}

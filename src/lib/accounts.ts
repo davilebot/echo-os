@@ -19,7 +19,7 @@ import {
   interactions,
 } from '@/db/schema';
 import { visibleAccountIds } from './access';
-import { addDays, daysBetween, todayISO } from './format';
+import { addDays, daysBetween, plural, todayISO } from './format';
 import type { Me } from './session';
 
 export type AccountStatus = 'onboarding' | 'ongoing' | 'em_risco' | 'inativo';
@@ -28,7 +28,7 @@ export type Health = 'boa' | 'atencao' | 'risco';
 export const STATUS_LABEL: Record<AccountStatus, string> = { onboarding: 'Onboarding', ongoing: 'Ongoing', em_risco: 'Em risco', inativo: 'Inativo' };
 export const HEALTH_LABEL: Record<Health, string> = { boa: 'Boa', atencao: 'Atenção', risco: 'Em risco' };
 
-export type HealthCause = { kind: 'atraso' | 'bloqueio' | 'contrato' | 'sinal'; label: string; href?: string };
+export type HealthCause = { kind: 'atraso' | 'bloqueio' | 'contrato' | 'sinal' | 'cobranca'; label: string; href?: string };
 
 export type AccountSummary = {
   id: number;
@@ -86,7 +86,7 @@ export async function listAccounts(me: Me, only?: number[]): Promise<AccountSumm
   if (!rows.length) return [];
   const accountIds = rows.map((row) => row.id);
 
-  const [items, taskStats, blocks, signals, lastContacts] = await Promise.all([
+  const [items, taskStats, blocks, signals, lastContacts, overdue] = await Promise.all([
     db
       .select({ accountId: contracts.accountId, contractStatus: contracts.status, endOn: contracts.endOn, autoRenew: contracts.autoRenew, billing: contractItems.billing, amount: contractItems.amountCents, phase: contractItems.phase, service: services.shortName, itemEnd: contractItems.endOn })
       .from(contractItems)
@@ -125,6 +125,13 @@ export async function listAccounts(me: Me, only?: number[]): Promise<AccountSumm
         select p.account_id, t.completed_at from tasks t join projects p on p.id = t.project_id join task_types y on y.id = t.type_id
         where t.completed_at is not null and y.icon in ('reuniao', 'conversas', 'pessoas')
       ) c where account_id in (${sql.join(accountIds.map((id) => sql`${id}`), sql`, `)}) group by account_id`).then((r) => [...r]),
+    // Mensalidade vencida e não paga: quem cuida da conta precisa saber, mesmo sem ver o Financeiro.
+    db.execute<{ accountId: number; oldest: string }>(sql`
+      select e.account_id as "accountId", min(e.due_on)::text as oldest from ledger_entries e
+      where e.kind = 'receita' and e.canceled_at is null and e.due_on < ${today}::date
+        and e.account_id in (${sql.join(accountIds.map((id) => sql`${id}`), sql`, `)})
+        and e.amount_cents > coalesce((select sum(s.amount_cents) from settlements s where s.entry_id = e.id and s.reversed_at is null), 0)
+      group by e.account_id`).then((r) => [...r]),
   ]);
 
   return rows.map((row) => {
@@ -148,6 +155,15 @@ export async function listAccounts(me: Me, only?: number[]): Promise<AccountSumm
     if (stats?.late) {
       if (health === 'boa') health = 'atencao';
       causes.push({ kind: 'atraso', label: stats.late === 1 ? `${stats.lateTitle} está atrasada` : `${stats.late} tarefas atrasadas` });
+    }
+    const late = overdue.find((o) => o.accountId === row.id);
+    if (late) {
+      const days = daysBetween(late.oldest, today);
+      // Poucos dias de atraso é normal (boleto compensando); a partir de 5 dias pede atenção.
+      if (days >= 5) {
+        if (health === 'boa') health = 'atencao';
+        causes.push({ kind: 'cobranca', label: `Mensalidade vencida há ${plural(days, 'dia', 'dias')}` });
+      }
     }
     for (const block of blocks.filter((block) => block.accountId === row.id)) {
       if (health === 'boa') health = 'atencao';

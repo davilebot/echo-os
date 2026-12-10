@@ -3,6 +3,7 @@ import 'server-only';
 import { and, asc, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm';
 
 import { db } from '@/db';
+import { todayISO } from '@/lib/format';
 import { accounts, environments, grants, memberships, pages, people, permissions, projects, roles, tasks } from '@/db/schema';
 import type { Reach } from './reach';
 import type { Me } from './session';
@@ -41,7 +42,7 @@ export async function peopleInReach(me: Me): Promise<number[] | 'all'> {
 export async function visibleAccountIds(me: Me): Promise<number[] | 'all'> {
   const who = await peopleInReach(me);
   if (who === 'all') return 'all';
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayISO();
   const own = await db.select({ id: accounts.id }).from(accounts).where(inArray(accounts.ownerId, who));
   const granted = await db
     .select({ id: grants.objectId })

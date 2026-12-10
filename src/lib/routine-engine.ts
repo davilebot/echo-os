@@ -6,7 +6,7 @@ import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 
 import * as s from '@/db/schema';
-import { workday } from '@/lib/format';
+import { todayISO, workday } from '@/lib/format';
 
 type DB = PostgresJsDatabase<typeof s>;
 type Step = typeof s.templateSteps.$inferSelect;
@@ -213,7 +213,7 @@ export async function provisionItem(db: DB, itemId: number, actorId: number, own
   if (!row) throw new Error('Item não encontrado.');
   const routines = await db.select().from(s.projectTemplates).where(eq(s.projectTemplates.serviceId, row.service.id)).orderBy(asc(s.projectTemplates.audience));
   const spaceId = row.service.spaceId ?? (await db.select({ id: s.spaces.id }).from(s.spaces).orderBy(asc(s.spaces.position)).limit(1))[0].id;
-  const startOn = row.item.startOn ?? row.contract.startOn ?? new Date().toISOString().slice(0, 10);
+  const startOn = row.item.startOn ?? row.contract.startOn ?? todayISO();
   const [project] = await db
     .insert(s.projects)
     .values({ spaceId, name: `${row.service.shortName} · ${row.org.tradeName}`, accountId: row.account.id, contractItemId: itemId, ownerId: ownerId ?? row.account.ownerId, startOn })

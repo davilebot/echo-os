@@ -1,15 +1,16 @@
 'use server';
 
-import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 
 import { db } from '@/db';
-import { accounts, auditLog, contractChanges, contractItems, contracts, healthSignals, interactions, organizations, people, services, taxonomyValues, type Billing } from '@/db/schema';
+import { accounts, auditLog, contractChanges, contractItems, contracts, healthSignals, interactions, organizations, people, projects, services, taxonomyValues, type Billing } from '@/db/schema';
 import { canSeeAccount } from '@/lib/access';
 import { syncContractCharges } from '@/lib/finance';
 import { todayISO } from '@/lib/format';
 import { provisionItem } from '@/lib/routine-engine';
+import { createTask } from './task-actions';
 import { getMe } from '@/lib/session';
 
 type Result = { ok: true } | { ok: false; error: string };
@@ -77,15 +78,24 @@ export async function createClient(input: { tradeName: string; cnpj: string; cit
 }
 
 /** Registra uma conversa com o cliente. Conta como último contato. */
-export async function logInteraction(input: { accountId: number; typeId: number; at: string; title: string; summary: string; nextStep: string }): Promise<Result> {
+export async function logInteraction(input: { accountId: number; typeId: number; at: string; title: string; summary: string; nextStep: string; nextOn?: string }): Promise<Result> {
   const me = await getMe();
   if (!(await canSeeAccount(me, input.accountId))) return { ok: false, error: 'Sem acesso a este cliente.' };
   if (!input.title.trim()) return { ok: false, error: 'Dê um título para a conversa.' };
   if (!ISO.test(input.at)) return { ok: false, error: 'Escolha a data.' };
   const [type] = await db.select({ id: taxonomyValues.id }).from(taxonomyValues).where(and(eq(taxonomyValues.id, input.typeId), eq(taxonomyValues.taxonomy, 'tipo_interacao')));
   if (!type) return { ok: false, error: 'Escolha o tipo da conversa.' };
+  if (input.nextOn && (!ISO.test(input.nextOn) || !input.nextStep.trim())) return { ok: false, error: 'Para virar tarefa, o próximo passo precisa de texto e data.' };
   await db.insert(interactions).values({ accountId: input.accountId, typeId: input.typeId, at: input.at === todayISO() ? new Date() : new Date(`${input.at}T12:00:00-03:00`), title: input.title.trim(), summary: input.summary.trim() || null, nextStep: input.nextStep.trim() || null, createdById: me.id });
-  revalidatePath(`/clientes/${input.accountId}`);
+  if (input.nextOn) {
+    // O próximo passo com data vira tarefa de quem registrou, no serviço que essa pessoa cuida (ou no primeiro).
+    const [project] = await db.select({ id: projects.id }).from(projects).where(eq(projects.accountId, input.accountId)).orderBy(sql`${projects.ownerId} = ${me.id} desc`, projects.id).limit(1);
+    if (project) {
+      const r = await createTask({ projectId: project.id, title: input.nextStep.trim(), due: input.nextOn, forMe: true });
+      if (!r.ok) return r;
+    }
+  }
+  revalidatePath('/', 'layout');
   return { ok: true };
 }
 

@@ -7,7 +7,7 @@ import { db } from '@/db';
 import { auditLog, deliveredItems, deliveries, deliveryReviews, organizations, tasks } from '@/db/schema';
 import { visibleProjectIds } from '@/lib/access';
 import { deliveryContext } from '@/lib/deliveries';
-import { shortDate } from '@/lib/format';
+import { shortDate, todayISO } from '@/lib/format';
 import { icpOnDate } from '@/lib/icp';
 import { openCycleOnFirstDelivery } from '@/lib/routine-engine';
 import { getMe } from '@/lib/session';
@@ -90,7 +90,7 @@ export async function reviewDelivery(deliveryId: number, input: { approved: numb
   const { me, ok } = await canWork(delivery.taskId);
   if (!ok) return { ok: false, error: 'Sem acesso a esta entrega.' };
   if (![input.approved, input.rejected].every((n) => Number.isInteger(n) && n >= 0) || input.approved + input.rejected === 0) return { ok: false, error: 'Informe quantas foram aprovadas e quantas rejeitadas.' };
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayISO();
   await db.transaction(async (tx) => {
     await tx.delete(deliveryReviews).where(and(eq(deliveryReviews.deliveryId, deliveryId)));
     await tx.insert(deliveryReviews).values({ deliveryId, reviewerId: me.id, reviewedOn: today, approved: input.approved, rejected: input.rejected, note: input.note.trim() || null });

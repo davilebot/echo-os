@@ -230,7 +230,7 @@ export function ClientActions({ accountId, types, reasons, signals }: { accountI
             onSubmit={onForm((form) =>
               start(async () =>
                 done(
-                  await logInteraction({ accountId, typeId: Number(form.get('typeId')), at: String(form.get('at')), title: String(form.get('title') ?? ''), summary: String(form.get('summary') ?? ''), nextStep: String(form.get('nextStep') ?? '') }),
+                  await logInteraction({ accountId, typeId: Number(form.get('typeId')), at: String(form.get('at')), title: String(form.get('title') ?? ''), summary: String(form.get('summary') ?? ''), nextStep: String(form.get('nextStep') ?? ''), nextOn: String(form.get('nextOn') ?? '') }),
                   'Conversa registrada.',
                 ),
               )
@@ -242,7 +242,11 @@ export function ClientActions({ accountId, types, reasons, signals }: { accountI
             <Label text="Quando"><input name="at" type="date" defaultValue={todayISO()} className={field} /></Label>
             <Label text="Assunto" className="sm:col-span-2"><input name="title" required autoFocus className={field} /></Label>
             <Label text="O que foi falado" className="sm:col-span-2"><textarea name="summary" rows={4} className={cx(field, 'h-auto py-2.5 leading-relaxed')} /></Label>
-            <Label text="Próximo passo" className="sm:col-span-2"><input name="nextStep" className={field} /></Label>
+            <Label text="Próximo passo"><input name="nextStep" placeholder="Ex.: conferir o pagamento" className={field} /></Label>
+            <Label text="Quando">
+              <input name="nextOn" type="date" className={field} />
+              <span className="text-[12px] text-fg-3">Com data, vira uma tarefa sua.</span>
+            </Label>
             <div className="flex justify-end gap-2 sm:col-span-2">
               <Button variant="ghost" onClick={() => setOpen(null)}>Cancelar</Button>
               <Button type="submit" disabled={pending}>Registrar</Button>
