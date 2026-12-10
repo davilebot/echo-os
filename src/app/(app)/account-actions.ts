@@ -7,6 +7,7 @@ import { redirect } from 'next/navigation';
 import { db } from '@/db';
 import { accounts, auditLog, contractChanges, contractItems, contracts, healthSignals, interactionParticipants, interactions, organizations, people, projects, services, taxonomyValues, type Billing } from '@/db/schema';
 import { canSeeAccount } from '@/lib/access';
+import { searchDocuments, type AutentiqueDoc } from '@/lib/autentique';
 import { syncContractCharges } from '@/lib/finance';
 import { todayISO } from '@/lib/format';
 import { provisionItem } from '@/lib/routine-engine';
@@ -197,4 +198,14 @@ export async function renewContract(contractId: number, input: { months: number;
   await db.insert(auditLog).values({ entityType: 'contrato', entityId: contractId, field: 'renovado', before: contract.endOn as never, after: endOn as never, actorId: me.id });
   revalidatePath('/', 'layout');
   return { ok: true };
+}
+
+/** Busca contratos no Autentique para ligar ao contrato do cliente. */
+export async function searchAutentique(text: string): Promise<{ ok: true; docs: AutentiqueDoc[] } | { ok: false; error: string }> {
+  await getMe();
+  try {
+    return { ok: true, docs: await searchDocuments(String(text).slice(0, 120)) };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : 'Não foi possível buscar no Autentique.' };
+  }
 }
