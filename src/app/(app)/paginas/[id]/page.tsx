@@ -49,7 +49,7 @@ export default async function PaginaPage({ params }: { params: Promise<{ id: str
   const backHref = client ? `/clientes/${client.id}` : ancestors.length ? `/paginas/${ancestors[ancestors.length - 1].id}` : area ? `/conhecimento?area=${area.id}` : '/conhecimento';
 
   return (
-    <div className="mx-auto grid w-full max-w-[1180px] grid-cols-[minmax(0,1fr)] gap-8 px-5 pt-6 pb-36 md:grid-cols-[220px_minmax(0,1fr)] md:px-12">
+    <div className="px-5 pt-6 pb-36 md:px-12">
       <KnowledgeTree key={id} areas={areas} rows={rows} active={{ pageId: id }} />
       <div className="mx-auto grid w-full max-w-[760px] content-start gap-6">
       <div className="flex items-center gap-2">

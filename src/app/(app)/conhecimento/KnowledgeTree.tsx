@@ -1,10 +1,12 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 import { Icon, type IconName } from '@/components/icons';
 import { MoreMenu } from '@/components/more-menu';
+import { KNOWLEDGE_SLOT } from '@/components/shell/Sidebar';
 import { cx } from '@/components/ui';
 import { isClientPage, kindIcon, type Area, type KnowledgeRow } from '@/lib/knowledge';
 
@@ -12,7 +14,7 @@ type MenuItems = Array<{ label: string; onSelect: () => void; danger?: boolean }
 
 /**
  * A árvore do Conhecimento, como no Notion e no Outline: áreas que abrem e mostram as páginas
- * e subpáginas. Fica ao lado da lista e ao lado de cada página, para navegar sem voltar.
+ * e subpáginas. Não é uma segunda barra: entra na barra lateral do app, embaixo de "Conhecimento".
  */
 export function KnowledgeTree({
   areas,
@@ -56,6 +58,9 @@ export function KnowledgeTree({
       return next;
     });
 
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => setSlot(document.getElementById(KNOWLEDGE_SLOT)), []);
+
   const isView = (v: 'todas' | 'clientes' | 'arquivadas' | number) => 'view' in active && active.view === v;
   const shared = areas.filter((a) => a.kind !== 'pessoal');
   const personal = areas.filter((a) => a.kind === 'pessoal');
@@ -92,7 +97,6 @@ export function KnowledgeTree({
       href={`/conhecimento?area=${a.id}`}
       icon={a.kind === 'pessoal' ? 'pessoas' : 'espaco'}
       label={a.kind === 'pessoal' ? 'Pessoal' : a.name}
-      hint={a.kind === 'pessoal' ? 'só você vê' : undefined}
       count={live.filter((r) => r.areaId === a.id).length}
       current={isView(a.id)}
       expanded={kids.has(`a${a.id}`) ? open.has(`a${a.id}`) : undefined}
@@ -103,32 +107,23 @@ export function KnowledgeTree({
     </Row>
   );
 
-  return (
-    <nav aria-label="Áreas do Conhecimento" className="hidden max-h-[calc(100dvh-120px)] content-start grid-cols-[minmax(0,1fr)] gap-4 overflow-y-auto md:sticky md:top-4 md:grid">
+  if (!slot) return null;
+  return createPortal(
+    <nav aria-label="Áreas do Conhecimento" className="relative mt-0.5 mb-2 ml-[21px] grid grid-cols-[minmax(0,1fr)] gap-px border-l border-line pl-1.5">
       <ul className="grid grid-cols-[minmax(0,1fr)] gap-px">
-        <Row depth={0} href="/conhecimento" icon="livro" label="Todas as páginas" count={live.length} current={isView('todas')} />
+        {shared.map((a, i) => areaRow(a, i, shared))}
+        {personal.map((a, i) => areaRow(a, i, personal))}
+        {clients ? <Row depth={0} href="/conhecimento?area=clientes" icon="empresa" label="Presas a clientes" count={clients} current={isView('clientes')} /> : null}
+        {archived ? <Row depth={0} href="/conhecimento?area=arquivadas" icon="caixa" label="Arquivadas" count={archived} current={isView('arquivadas')} /> : null}
       </ul>
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
-        <div className="flex items-center justify-between px-2.5">
-          <h2 className="caps">Áreas</h2>
-          {onNewArea ? (
-            <button type="button" onClick={onNewArea} aria-label="Nova área" title="Nova área" className="grid size-6 cursor-pointer place-items-center rounded-[7px] text-fg-3 hover:bg-fill hover:text-fg">
-              <Icon name="mais" className="size-3.5" />
-            </button>
-          ) : null}
-        </div>
-        <ul className="grid grid-cols-[minmax(0,1fr)] gap-px">
-          {shared.map((a, i) => areaRow(a, i, shared))}
-          {personal.map((a, i) => areaRow(a, i, personal))}
-        </ul>
-      </div>
-      {clients || archived ? (
-        <ul className="grid grid-cols-[minmax(0,1fr)] gap-px border-t border-line-soft pt-3">
-          {clients ? <Row depth={0} href="/conhecimento?area=clientes" icon="empresa" label="Presas a clientes" count={clients} current={isView('clientes')} /> : null}
-          {archived ? <Row depth={0} href="/conhecimento?area=arquivadas" icon="caixa" label="Arquivadas" count={archived} current={isView('arquivadas')} /> : null}
-        </ul>
+      {onNewArea ? (
+        <button type="button" onClick={onNewArea} className="flex h-7 cursor-pointer items-center gap-2 rounded-ctl pl-6 text-[12.5px] text-fg-4 hover:bg-fill-soft hover:text-fg-2">
+          <Icon name="mais" className="size-3.5" />
+          Nova área
+        </button>
       ) : null}
-    </nav>
+    </nav>,
+    slot,
   );
 }
 
@@ -137,7 +132,6 @@ function Row({
   href,
   icon,
   label,
-  hint,
   count,
   current,
   expanded,
@@ -149,7 +143,6 @@ function Row({
   href: string;
   icon: IconName;
   label: string;
-  hint?: string;
   count?: number;
   current: boolean;
   /** undefined: nada dentro, sem seta. */
@@ -160,20 +153,17 @@ function Row({
 }) {
   return (
     <li>
-      <div className={cx('group/blk relative flex h-8 items-center rounded-ctl text-[13.5px] transition-colors hover:bg-fill-soft', current ? 'bg-fill font-medium text-fg' : 'text-fg-2')} style={{ paddingLeft: depth * 14 }}>
+      <div className={cx('group/blk relative flex h-7.5 items-center rounded-ctl text-[13px] transition-colors hover:bg-fill-soft', current ? 'bg-fill font-medium text-fg' : 'text-fg-2')} style={{ paddingLeft: depth * 12 }}>
         {expanded === undefined ? (
-          <span className="w-6 shrink-0" />
+          <span className="w-5 shrink-0" />
         ) : (
-          <button type="button" onClick={onToggle} aria-label={expanded ? `Fechar ${label}` : `Abrir ${label}`} aria-expanded={expanded} className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-[6px] text-fg-4 hover:bg-fill hover:text-fg">
+          <button type="button" onClick={onToggle} aria-label={expanded ? `Fechar ${label}` : `Abrir ${label}`} aria-expanded={expanded} className="grid size-5 shrink-0 cursor-pointer place-items-center rounded-[5px] text-fg-4 hover:bg-fill hover:text-fg">
             <Icon name="chevron" className={cx('size-3 transition-transform', expanded && 'rotate-90')} />
           </button>
         )}
-        <Link href={href} aria-current={current ? 'page' : undefined} className="flex h-full min-w-0 flex-1 items-center gap-2 pr-2">
-          <Icon name={icon} className={cx('size-4 shrink-0', current ? 'text-accent-mark' : 'text-fg-3')} />
-          <span className="min-w-0 flex-1 truncate">
-            {label}
-            {hint ? <span className="ml-1.5 text-[11.5px] font-normal text-fg-4">{hint}</span> : null}
-          </span>
+        <Link href={href} aria-current={current ? 'page' : undefined} className="flex h-full min-w-0 flex-1 items-center gap-1.5 pr-2">
+          <Icon name={icon} className={cx('size-3.5 shrink-0', current ? 'text-accent-mark' : 'text-fg-3')} />
+          <span className="min-w-0 flex-1 truncate">{label}</span>
           {count !== undefined ? <span className={cx('text-[12px] text-fg-4 tabular-nums', menu && 'group-hover/blk:invisible group-focus-within/blk:invisible pointer-coarse:invisible')}>{count}</span> : null}
         </Link>
         {menu ? (

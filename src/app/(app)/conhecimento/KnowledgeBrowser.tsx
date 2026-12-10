@@ -111,7 +111,7 @@ export function KnowledgeBrowser({ areas, rows, canManage }: { areas: Area[]; ro
           </>
         }
       />
-      <div className="mx-auto grid w-full max-w-[1180px] grid-cols-[minmax(0,1fr)] gap-6 px-5 pt-4 pb-36 md:grid-cols-[220px_minmax(0,1fr)] md:px-12">
+      <div className="mx-auto grid w-full max-w-[1180px] grid-cols-[minmax(0,1fr)] gap-6 px-5 pt-4 pb-36 md:px-12">
         <KnowledgeTree
           areas={areas}
           rows={rows}
