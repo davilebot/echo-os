@@ -26,7 +26,7 @@ async function atListDelivery() {
   await db.insert(s.accountContacts).values({ accountId, contactId: contact.id });
   await actAs(LUIZ);
   const { versionId } = await openIcpDraft(accountId, '');
-  await saveIcpDraft(versionId!, { criteria: { segmento: { incluir: 'Software' } }, grayArea: '', contactsPerCompany: null, reason: '' });
+  await saveIcpDraft(versionId!, { criteria: { segmento: { incluir: 'Software para empresas' } }, grayArea: '', contactsPerCompany: null, reason: '' });
   await approveIcp(versionId!, { contactId: contact.id, approvedOn: '2026-01-01', effectiveOn: '2026-01-01', evidenceUrl: '' });
   const tasks = await tasksOf(accountId);
   for (const title of ['Fazer o kickoff com o cliente', 'Montar o ICP e mandar para aprovação']) {

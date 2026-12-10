@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 
-import { addContact, updateClient } from '@/app/(app)/account-actions';
+import { saveContact, updateCompany } from '@/app/(app)/company-actions';
 import { completeTask, createTask, taskTargets, updateTask } from '@/app/(app)/task-actions';
 import { db } from '@/db';
 import * as s from '@/db/schema';
@@ -49,12 +49,12 @@ describe('uso do dia a dia', () => {
     await actAs(DAVI);
     const { accountId } = await newClient({ ownerEmail: LUIZ, services: [{ shortName: 'Leads', cents: 1_000_00 }] });
     const [luiz] = await db.select({ id: s.people.id }).from(s.people).where(eq(s.people.email, LUIZ));
-    expect(await updateClient(accountId, { tradeName: 'Nome Novo', cnpj: '', city: 'Recife', uf: 'pe', segmentId: null, ownerId: luiz.id })).toEqual({ ok: true });
+    expect(await updateCompany(accountId, { tradeName: 'Nome Novo', legalName: '', cnpj: '', city: 'Recife', uf: 'pe', site: '', linkedin: '', segmentId: null, sizeId: null, originId: null, ownerId: luiz.id, custom: {} })).toEqual({ ok: true });
     const [acc] = await db.select({ org: s.organizations }).from(s.accounts).innerJoin(s.organizations, eq(s.organizations.id, s.accounts.organizationId)).where(eq(s.accounts.id, accountId));
     expect(acc.org).toMatchObject({ tradeName: 'Nome Novo', uf: 'PE' });
 
-    expect(await addContact(accountId, { name: 'Ana', title: 'Gerente', email: 'ana@', phone: '', roles: [] })).toMatchObject({ ok: false });
-    expect(await addContact(accountId, { name: 'Ana', title: 'Gerente', email: 'ana@cliente.com', phone: '', roles: ['decisor', 'qualquer'] })).toEqual({ ok: true });
+    expect(await saveContact(accountId, { id: null, name: 'Ana', title: 'Gerente', email: 'ana@', phone: '', linkedin: '', roles: [], primary: false, custom: {} })).toMatchObject({ ok: false });
+    expect(await saveContact(accountId, { id: null, name: 'Ana', title: 'Gerente', email: 'ana@cliente.com', phone: '', linkedin: '', roles: ['decisor', 'qualquer' as never], primary: false, custom: {} })).toEqual({ ok: true });
     const links = await db.select().from(s.accountContacts).where(eq(s.accountContacts.accountId, accountId));
     expect(links.at(-1)).toMatchObject({ roles: ['decisor'] });
   });

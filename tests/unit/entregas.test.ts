@@ -22,7 +22,7 @@ async function readyToDeliver(opts: { icpFrom?: string } = {}) {
   await actAs(LUIZ);
   if (opts.icpFrom) {
     const { versionId } = await openIcpDraft(accountId, '');
-    await saveIcpDraft(versionId!, { criteria: { segmento: { incluir: 'Software' } }, grayArea: '', contactsPerCompany: null, reason: '' });
+    await saveIcpDraft(versionId!, { criteria: { segmento: { incluir: 'Software para empresas' } }, grayArea: '', contactsPerCompany: null, reason: '' });
     await approveIcp(versionId!, { contactId: contact.id, approvedOn: opts.icpFrom, effectiveOn: opts.icpFrom, evidenceUrl: '' });
   }
   const tasks = await tasksOf(accountId);

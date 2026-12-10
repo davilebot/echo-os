@@ -6,6 +6,7 @@ import { cx } from './cx';
  */
 export const ICONS = {
   calendario: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
+  lapis: 'M4 20h4L19 9l-4-4L4 16zM14 6l4 4',
   inicio: 'M4 11l8-7 8 7v9h-5v-5h-6v5H4z',
   hoje: 'M5 12l4 4L19 6',
   conversas: 'M21 12a8 8 0 01-11.6 7.1L4 20.5l1.4-5.1A8 8 0 1121 12z',

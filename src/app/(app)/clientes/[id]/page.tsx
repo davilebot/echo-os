@@ -21,7 +21,10 @@ import { db } from '@/db';
 import { people as peopleTable, services as servicesTable } from '@/db/schema';
 import { routineTracks } from '@/lib/routine-engine';
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
-import { AddContactButton, ClientActions, EditClientButton, EditContractButton } from '@/components/clients/ClientForms';
+import { ClientActions, EditContractButton } from '@/components/clients/ClientForms';
+import { ContactsCard, EditCompanyButton, InlineListValue } from '@/components/clients/CompanyForms';
+import { customLists, listOptions, type ListOption } from '@/lib/list-options';
+import { canConfigure } from '@/lib/access';
 import { healthSignals, taxonomyValues } from '@/db/schema';
 import { AddService, OwnerSelect, VolumeInput } from './ServiceControls';
 import { IcpActions, type IcpDraftView } from '@/components/clients/IcpForms';
@@ -72,8 +75,13 @@ export default async function ClientePage({ params, searchParams }: { params: Pr
   const today = todayISO();
   const activeContract = detail.contracts.find((c) => c.status === 'ativo');
   const canEdit = me.role === 'diretoria' || detail.account.ownerId === me.id;
+  const [companyOptions, companyCustom] = await Promise.all([listOptions(['segmento', 'porte', 'origem_conta'], [detail.org.segmentId ?? 0, detail.org.sizeId ?? 0, detail.account.originId ?? 0]), customLists('empresa', [detail.org.id])]);
+  const company = {
+    options: companyOptions as Record<'segmento' | 'porte' | 'origem_conta', ListOption[]>,
+    custom: companyCustom,
+  };
   const [taxRows, openSignals, team] = await Promise.all([
-    db.select({ id: taxonomyValues.id, name: taxonomyValues.label, taxonomy: taxonomyValues.taxonomy }).from(taxonomyValues).where(and(sql`${taxonomyValues.taxonomy} in ('tipo_interacao','motivo_saude','segmento')`, eq(taxonomyValues.active, true))).orderBy(asc(taxonomyValues.position)),
+    db.select({ id: taxonomyValues.id, name: taxonomyValues.label, taxonomy: taxonomyValues.taxonomy }).from(taxonomyValues).where(and(sql`${taxonomyValues.taxonomy} in ('tipo_interacao','motivo_saude')`, eq(taxonomyValues.active, true))).orderBy(asc(taxonomyValues.position)),
     db.select({ id: healthSignals.id, level: healthSignals.level, reason: taxonomyValues.label, note: healthSignals.note }).from(healthSignals).innerJoin(taxonomyValues, eq(taxonomyValues.id, healthSignals.reasonId)).where(and(eq(healthSignals.accountId, id), isNull(healthSignals.resolvedAt))),
     canEdit ? db.select({ id: peopleTable.id, name: peopleTable.name }).from(peopleTable).where(and(eq(peopleTable.active, true), eq(peopleTable.kind, 'humano'))).orderBy(asc(peopleTable.name)) : [],
   ]);
@@ -92,15 +100,8 @@ export default async function ClientePage({ params, searchParams }: { params: Pr
           <>
             <Badge tone={STATUS_TONE[summary.status]} dot>{STATUS_LABEL[summary.status]}</Badge>
             <Badge tone={HEALTH_TONE[summary.health]}>Saúde: {HEALTH_LABEL[summary.health]}</Badge>
+            <EditCompanyButton accountId={id} value={{ ...detail.org, originId: detail.account.originId, ownerId: detail.account.ownerId }} people={team} options={company.options} custom={company.custom.lists} chosen={company.custom.chosen[detail.org.id] ?? {}} canConfigure={canConfigure(me)} />
             <ClientActions accountId={id} types={taxRows.filter((t) => t.taxonomy === 'tipo_interacao')} reasons={taxRows.filter((t) => t.taxonomy === 'motivo_saude')} signals={openSignals} />
-            {canEdit ? (
-              <EditClientButton
-                accountId={id}
-                segments={taxRows.filter((t) => t.taxonomy === 'segmento')}
-                people={team}
-                value={{ tradeName: detail.org.tradeName, cnpj: detail.org.cnpj ? cnpjLabel(detail.org.cnpj) : null, city: detail.org.city, uf: detail.org.uf, segmentId: detail.org.segmentId, ownerId: detail.account.ownerId }}
-              />
-            ) : null}
           </>
         }
       />
@@ -129,8 +130,13 @@ export default async function ClientePage({ params, searchParams }: { params: Pr
           </div>
           <div>
             <Prop icon="empresa" label="CNPJ"><span className="tabular-nums">{cnpjLabel(detail.org.cnpj)}</span></Prop>
-            <Prop icon="alvo" label="Segmento">{detail.segment ?? <span className="text-fg-4">Sem segmento</span>}</Prop>
-            <Prop icon="inicio" label="Cidade">{detail.org.city ? `${detail.org.city}, ${detail.org.uf}` : <span className="text-fg-4">Sem cidade</span>}</Prop>
+            <Prop icon="alvo" label="Segmento"><InlineListValue accountId={id} list="segmento" name="segmento" options={company.options.segmento} value={detail.org.segmentId} empty="Sem segmento" /></Prop>
+            <Prop icon="pessoas" label="Porte"><InlineListValue accountId={id} list="porte" name="porte" options={company.options.porte} value={detail.org.sizeId} empty="Sem porte" /></Prop>
+            <Prop icon="inicio" label="Cidade">{detail.org.city ? [detail.org.city, detail.org.uf].filter(Boolean).join(', ') : <span className="text-fg-4">Sem cidade</span>}</Prop>
+            <Prop icon="link" label="Como chegou"><InlineListValue accountId={id} list="origem_conta" name="como chegou" options={company.options.origem_conta} value={detail.account.originId} empty="Sem origem" /></Prop>
+            {company.custom.lists.map((l) => (
+              <Prop key={l.key} icon="lista" label={l.name}><InlineListValue accountId={id} list={l.key} name={l.name} options={l.options} value={company.custom.chosen[detail.org.id]?.[l.key]} empty="Sem valor" /></Prop>
+            ))}
             <Prop icon="conversas" label="Último contato">{summary.lastContactDays === null ? <span className="text-fg-4">Nunca</span> : summary.lastContactDays === 0 ? 'Hoje' : `Há ${plural(summary.lastContactDays, 'dia', 'dias')}`}</Prop>
           </div>
         </section>
@@ -278,6 +284,7 @@ async function Overview({ id, summary, detail, me }: { id: number; summary: Acco
   const next = detail.interactions.filter((i) => new Date(i.at).getTime() > Date.now()).at(-1);
   const last = detail.interactions.find((i) => new Date(i.at).getTime() <= Date.now());
   const a = detail.account;
+  const [lists, contactLists] = await Promise.all([listOptions(['cargo'], detail.contacts.map((c) => c.titleId ?? 0)), customLists('contato', detail.contacts.map((c) => c.id))]);
 
   return (
     <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
@@ -362,20 +369,8 @@ async function Overview({ id, summary, detail, me }: { id: number; summary: Acco
           </ul>
         </Card>
 
-        <Card title="Pessoas do cliente" padded={false} actions={<AddContactButton accountId={id} />}>
-          {!detail.contacts.length ? <p className="px-6 py-5 text-[13px] text-fg-3">Ninguém cadastrado. Quem decide, opera e aprova o ICP fica aqui.</p> : null}
-          <ul className="p-1.5 empty:hidden">
-            {detail.contacts.map((c) => (
-              <li key={c.id} className="flex min-h-11 items-center gap-3 px-3">
-                <span className="grid size-7 shrink-0 place-items-center rounded-full bg-[#d8e3f0] text-[10.5px] font-semibold text-[#27415f]">{c.name.split(' ').map((p) => p[0]).slice(0, 2).join('')}</span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] font-medium">{c.name}</span>
-                  <span className="block truncate text-[12px] text-fg-3">{c.roles.map((r) => ROLE_LABEL[r]).join(', ') || c.title}</span>
-                  {c.email || c.phone ? <span className="block truncate text-[12px] text-fg-4">{[c.email, c.phone].filter(Boolean).join(' · ')}</span> : null}
-                </span>
-              </li>
-            ))}
-          </ul>
+        <Card title="Pessoas do cliente" padded={false}>
+          <ContactsCard accountId={id} contacts={detail.contacts} cargos={lists.cargo} custom={contactLists.lists} chosen={contactLists.chosen} canConfigure={canConfigure(me)} roleLabel={ROLE_LABEL} />
         </Card>
 
         {detail.mentionedIn.length ? (

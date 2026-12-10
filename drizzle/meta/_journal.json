@@ -36,6 +36,13 @@
       "when": 1796862482652,
       "tag": "0004_gestor_ve_a_equipe",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796863332516,
+      "tag": "0005_listas_estruturadas",
+      "breakpoints": true
     }
   ]
 }

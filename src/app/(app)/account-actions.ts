@@ -1,11 +1,11 @@
 'use server';
 
-import { and, eq, inArray, isNull, ne } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 
 import { db } from '@/db';
-import { accountContacts, accounts, auditLog, contacts, contractChanges, contractItems, contracts, healthSignals, interactions, organizations, people, services, taxonomyValues, type Billing, type ContactRole } from '@/db/schema';
+import { accounts, auditLog, contractChanges, contractItems, contracts, healthSignals, interactions, organizations, people, services, taxonomyValues, type Billing } from '@/db/schema';
 import { canSeeAccount } from '@/lib/access';
 import { syncContractCharges } from '@/lib/finance';
 import { todayISO } from '@/lib/format';
@@ -74,57 +74,6 @@ export async function createClient(input: { tradeName: string; cnpj: string; cit
   for (const [n, itemId] of id.itemIds.entries()) await provisionItem(db, itemId, me.id, input.items[n].ownerId ?? input.ownerId);
   revalidatePath('/', 'layout');
   redirect(`/clientes/${id.accountId}?aba=servicos`);
-}
-
-/** Dados da empresa e dono da conta: o que se corrige depois do cadastro. Diretoria ou o dono da conta. */
-export async function updateClient(accountId: number, input: { tradeName: string; cnpj: string; city: string; uf: string; segmentId: number | null; ownerId: number }): Promise<Result> {
-  const me = await getMe();
-  const [account] = await db.select().from(accounts).where(eq(accounts.id, accountId));
-  if (!account || !(await canSeeAccount(me, accountId))) return { ok: false, error: 'Cliente não encontrado.' };
-  if (me.role !== 'diretoria' && account.ownerId !== me.id) return { ok: false, error: 'Só a diretoria ou o dono da conta mudam esses dados.' };
-  const tradeName = input.tradeName.trim();
-  if (!tradeName) return { ok: false, error: 'Dê o nome do cliente.' };
-  const cnpj = input.cnpj.replace(/\D/g, '') || null;
-  if (cnpj && cnpj.length !== 14) return { ok: false, error: 'O CNPJ precisa ter 14 números.' };
-  if (cnpj) {
-    const [dup] = await db.select({ id: organizations.id }).from(organizations).where(and(eq(organizations.cnpj, cnpj), ne(organizations.id, account.organizationId)));
-    if (dup) return { ok: false, error: 'Já existe outra empresa com esse CNPJ.' };
-  }
-  if (input.segmentId) {
-    const [seg] = await db.select({ id: taxonomyValues.id }).from(taxonomyValues).where(and(eq(taxonomyValues.id, input.segmentId), eq(taxonomyValues.taxonomy, 'segmento')));
-    if (!seg) return { ok: false, error: 'Escolha um segmento da lista.' };
-  }
-  const [owner] = await db.select({ id: people.id }).from(people).where(and(eq(people.id, input.ownerId), eq(people.active, true)));
-  if (!owner) return { ok: false, error: 'Escolha quem é o dono da conta.' };
-  await db.update(organizations).set({ tradeName, cnpj, city: input.city.trim() || null, uf: input.uf.trim().toUpperCase().slice(0, 2) || null, segmentId: input.segmentId }).where(eq(organizations.id, account.organizationId));
-  if (owner.id !== account.ownerId) {
-    await db.update(accounts).set({ ownerId: owner.id }).where(eq(accounts.id, accountId));
-    await db.insert(auditLog).values({ entityType: 'conta', entityId: accountId, field: 'ownerId', before: account.ownerId as never, after: owner.id as never, actorId: me.id });
-  }
-  await db.insert(auditLog).values({ entityType: 'conta', entityId: accountId, field: 'dados', after: tradeName as never, actorId: me.id });
-  revalidatePath('/', 'layout');
-  return { ok: true };
-}
-
-const CONTACT_ROLES: ContactRole[] = ['decisor', 'operacional', 'financeiro', 'aprovador_icp'];
-
-/** Pessoa do lado do cliente: quem decide, quem opera, quem paga, quem aprova o ICP. */
-export async function addContact(accountId: number, input: { name: string; title: string; email: string; phone: string; roles: string[] }): Promise<Result> {
-  const me = await getMe();
-  const [account] = await db.select().from(accounts).where(eq(accounts.id, accountId));
-  if (!account || !(await canSeeAccount(me, accountId))) return { ok: false, error: 'Cliente não encontrado.' };
-  const name = input.name.trim();
-  if (!name) return { ok: false, error: 'Dê o nome da pessoa.' };
-  const email = input.email.trim();
-  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, error: 'O e-mail parece incompleto.' };
-  const roles = input.roles.filter((r): r is ContactRole => CONTACT_ROLES.includes(r as ContactRole));
-  await db.transaction(async (tx) => {
-    const [contact] = await tx.insert(contacts).values({ organizationId: account.organizationId, name, title: input.title.trim() || null, email: email || null, phone: input.phone.trim() || null }).returning({ id: contacts.id });
-    const [first] = await tx.select({ id: accountContacts.id }).from(accountContacts).where(eq(accountContacts.accountId, accountId)).limit(1);
-    await tx.insert(accountContacts).values({ accountId, contactId: contact.id, roles, primary: !first });
-  });
-  revalidatePath(`/clientes/${accountId}`);
-  return { ok: true };
 }
 
 /** Registra uma conversa com o cliente. Conta como último contato. */

@@ -23,8 +23,6 @@ import {
   type EntityType,
 } from '@/db/schema';
 import { canSeePage, visibleProjectIds } from '@/lib/access';
-import { environments } from '@/db/schema';
-import { redirect } from 'next/navigation';
 import { addDays, daysBetween, todayISO } from '@/lib/format';
 import { advanceRoutine } from '@/lib/routine-engine';
 import { getMe, type Me } from '@/lib/session';
