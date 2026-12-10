@@ -4,7 +4,7 @@ import type { PageKind } from '@/db/schema';
 /** Os tipos de página do Conhecimento, com o rótulo e o ícone que as telas mostram. */
 export const PAGE_KINDS: Record<PageKind, { label: string; icon: IconName }> = {
   documento: { label: 'Documento', icon: 'pagina' },
-  processo: { label: 'Processo', icon: 'setas' },
+  processo: { label: 'Processo', icon: 'lista' },
   playbook: { label: 'Playbook', icon: 'livro' },
   ata: { label: 'Ata', icon: 'reuniao' },
   decisao: { label: 'Decisão', icon: 'alvo' },

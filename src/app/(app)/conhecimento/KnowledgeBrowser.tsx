@@ -8,7 +8,7 @@ import { Icon } from '@/components/icons';
 import { MoreMenu } from '@/components/more-menu';
 import { Sheet } from '@/components/sheet';
 import { useToast } from '@/components/toast';
-import { Badge, Button, EmptyState, Field, Input, PageHeader, Select, cx } from '@/components/ui';
+import { Button, EmptyState, Field, Input, PageHeader, Select, cx } from '@/components/ui';
 import { relativeTime } from '@/lib/format';
 import { PAGE_KINDS, PAGE_STATUS, isClientPage as isClient, kindIcon, kindLabel, type Area, type KnowledgeRow, type PageStatus } from '@/lib/knowledge';
 import { AreaOptions, DeletePageSheet, MoveSheet } from './parts';
@@ -132,7 +132,8 @@ export function KnowledgeBrowser({ areas, rows, canManage }: { areas: Area[]; ro
         {/* Páginas */}
         <section className="grid content-start gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="mr-auto hidden font-display text-[20px] font-semibold tracking-[-0.02em] md:block">{viewTitle}</h2>
+            <h2 className={cx('mr-auto hidden font-display text-[20px] font-semibold tracking-[-0.02em] md:block', view === 'todas' && 'sr-only')}>{viewTitle}</h2>
+            {view === 'todas' ? <span className="mr-auto hidden md:block" /> : null}
             {/* No celular as áreas viram um seletor, para a tabela não ir lá para baixo. */}
             <div className="w-full md:hidden">
               <Select aria-label="Área" value={String(view)} onChange={(e) => setParam('area', e.target.value === 'todas' ? null : e.target.value)} className="h-10">
@@ -206,7 +207,13 @@ export function KnowledgeBrowser({ areas, rows, canManage }: { areas: Area[]; ro
                         </td>
                         <td className="hidden px-3 whitespace-nowrap text-fg-2 sm:table-cell">{kindLabel(r.kind)}</td>
                         {showAreaColumn ? <td className="hidden px-3 whitespace-nowrap text-fg-2 lg:table-cell">{isClient(r) ? r.client ?? 'Cliente' : area?.name ?? 'Sem área'}</td> : null}
-                        <td className="hidden px-3 md:table-cell">{st ? <Badge tone={st.tone}>{st.label}</Badge> : r.status}</td>
+                        <td className="hidden px-3 whitespace-nowrap text-fg-2 md:table-cell">
+                          {/* Um ponto e o nome: o verde em todas as linhas não destacaria nada. */}
+                          <span className="inline-flex items-center gap-2">
+                            <span aria-hidden className={cx('size-1.5 rounded-full', { gray: 'bg-fg-4', amber: 'bg-warn', green: 'bg-ok', red: 'bg-bad' }[st?.tone ?? 'gray'])} />
+                            {st?.label ?? r.status}
+                          </span>
+                        </td>
                         <td className="hidden px-3 whitespace-nowrap text-fg-2 lg:table-cell">{r.owner ?? 'Ninguém'}</td>
                         <td className="px-3 text-right whitespace-nowrap text-fg-3 tabular-nums">{relativeTime(r.updatedAt)}</td>
                         <td className="pr-3 text-right">

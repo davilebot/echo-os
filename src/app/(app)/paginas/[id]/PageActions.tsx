@@ -18,7 +18,7 @@ export function BackButton({ fallback }: { fallback: string }) {
       aria-label="Voltar"
       title="Voltar"
       onClick={() => (window.history.length > 1 && document.referrer.startsWith(window.location.origin) ? router.back() : router.push(fallback))}
-      className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-ctl text-fg-2 ring-1 ring-line hover:bg-fill-soft hover:text-fg"
+      className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-ctl text-fg-2 transition-colors hover:bg-fill-soft hover:text-fg active:scale-[0.97]"
     >
       <Icon name="voltar" className="size-4" />
     </button>
@@ -28,35 +28,40 @@ export function BackButton({ fallback }: { fallback: string }) {
 export function NewSubpageButton({ parentId }: { parentId: number }) {
   const [pending, start] = useTransition();
   return (
-    <Button size="sm" variant="ghost" disabled={pending} onClick={() => start(() => createKnowledgePage({ parentId }))}>
-      <Icon name="mais" />
+    <button type="button" disabled={pending} onClick={() => start(() => createKnowledgePage({ parentId }))} className="flex h-9 cursor-pointer items-center gap-2.5 rounded-ctl px-2 text-[13.5px] text-fg-3 transition-colors hover:bg-fill-soft hover:text-fg disabled:opacity-50">
+      <Icon name="mais" className="size-4" />
       {pending ? 'Criando…' : 'Nova subpágina'}
-    </Button>
+    </button>
   );
 }
 
-export function PageActions({ pageId, isSkill }: { pageId: number; isSkill: boolean }) {
+/** Congela o texto de agora como nova versão. Fica no topo, ao lado de Mover. */
+export function PublishButton({ pageId }: { pageId: number }) {
   const [pending, start] = useTransition();
   const toast = useToast();
   const router = useRouter();
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <Button
-        size="sm"
-        disabled={pending}
-        onClick={() =>
-          start(async () => {
-            const r = await publishPage(pageId, '');
-            toast(r.ok ? `Versão ${r.number} publicada.` : r.error);
-            router.refresh();
-          })
-        }
-      >
-        Publicar versão
-      </Button>
-      <a href={`/paginas/${pageId}/exportar`} className="inline-flex h-8 items-center rounded-ctl px-3 text-[13px] font-medium text-fg-2 hover:bg-hover">Baixar .md</a>
-      {isSkill ? <a href={`/paginas/${pageId}/exportar?formato=zip`} className="inline-flex h-8 items-center rounded-ctl px-3 text-[13px] font-medium text-fg-2 hover:bg-hover">Baixar skill (.zip)</a> : null}
-    </div>
+    <Button
+      size="sm"
+      variant="secondary"
+      disabled={pending}
+      onClick={() =>
+        start(async () => {
+          const r = await publishPage(pageId, '');
+          toast(r.ok ? `Versão ${r.number} publicada` : r.error);
+          router.refresh();
+        })
+      }
+    >
+      {pending ? (
+        'Publicando…'
+      ) : (
+        <>
+          <span className="sm:hidden">Publicar</span>
+          <span className="hidden sm:inline">Publicar versão</span>
+        </>
+      )}
+    </Button>
   );
 }
 

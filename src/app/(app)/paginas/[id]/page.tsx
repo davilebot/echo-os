@@ -14,7 +14,7 @@ import { Icon } from '@/components/icons';
 import { areaName, kindIcon } from '@/lib/knowledge';
 import { relativeTime } from '@/lib/format';
 import { getMe } from '@/lib/session';
-import { BackButton, NewSubpageButton, PageActions, RestoreButton } from './PageActions';
+import { BackButton, NewSubpageButton, RestoreButton } from './PageActions';
 import { PageMenu, PageProperties } from './PageProperties';
 import { TitleInput } from './TitleInput';
 
@@ -49,12 +49,11 @@ export default async function PaginaPage({ params }: { params: Promise<{ id: str
   const backHref = client ? `/clientes/${client.id}` : ancestors.length ? `/paginas/${ancestors[ancestors.length - 1].id}` : area ? `/conhecimento?area=${area.id}` : '/conhecimento';
 
   return (
-    <div className="px-5 pt-6 pb-36 md:px-12">
+    <div className="px-5 pt-4 pb-36 md:px-12">
       <KnowledgeTree key={id} areas={areas} rows={rows} active={{ pageId: id }} />
-      <div className="mx-auto grid w-full max-w-[760px] content-start gap-6">
-      <div className="flex items-center gap-2">
+      <div className="mx-auto flex h-12 max-w-[1080px] items-center gap-1">
         <BackButton fallback={backHref} />
-        <nav aria-label="Trilha" className="flex min-w-0 flex-1 items-center gap-1.5 text-[12.5px] text-fg-3">
+        <nav aria-label="Trilha" className="ml-1 flex min-w-0 flex-1 items-center gap-1.5 text-[13px] text-fg-3">
           {client ? (
             <Link href={`/clientes/${client.id}`} className="hover:text-fg">
               {client.name}
@@ -83,8 +82,9 @@ export default async function PaginaPage({ params }: { params: Promise<{ id: str
             </>
           )}
         </nav>
-        <PageMenu page={pageInfo} areas={areas} rows={rows} clientBound={Boolean(client)} />
+        <PageMenu page={pageInfo} areas={areas} rows={rows} clientBound={Boolean(client)} isSkill={page.kind === 'skill'} />
       </div>
+      <article className="mx-auto grid w-full max-w-[720px] content-start gap-8 pt-10 md:pt-14">
       <div className="grid gap-4">
         <TitleInput id={page.id} title={page.title} />
         <PageProperties
@@ -92,39 +92,32 @@ export default async function PaginaPage({ params }: { params: Promise<{ id: str
           areas={areas}
           owner={row.owner}
           edited={relativeTime(page.updatedAt)}
+          version={versions[0] ? `Versão ${versions[0].number} publicada ${relativeTime(versions[0].at)}` : 'Nunca publicada'}
           clientBound={Boolean(client)}
         />
-        <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-fg-3">
-          {versions[0] ? <span>Versão {versions[0].number} publicada {relativeTime(versions[0].at)}</span> : <span>Nunca publicada</span>}
-          <PageActions pageId={page.id} isSkill={page.kind === 'skill'} />
-        </div>
       </div>
       <BlockEditor initial={page.content} onSave={savePage.bind(null, page.id)} className="min-h-[40vh] text-[15px]" />
       {client ? null : (
-        <section className="grid gap-2 border-t border-line-soft pt-5">
-          <div className="flex items-center justify-between">
-            <h2 className="text-[12px] font-medium text-fg-3">Subpáginas</h2>
-            <NewSubpageButton parentId={page.id} />
-          </div>
-          {children.length ? (
-            <ul className="grid gap-px">
-              {children.map((c) => (
-                <li key={c.id}>
-                  <Link href={`/paginas/${c.id}`} className="flex h-9 items-center gap-2.5 rounded-ctl px-2 text-[13.5px] hover:bg-fill-soft">
-                    <Icon name={kindIcon(c.kind)} className="size-4 shrink-0 text-fg-3" />
-                    <span className="truncate">{c.title}</span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-[12.5px] text-fg-4">Nenhuma ainda. Use subpáginas para quebrar um assunto grande em partes.</p>
-          )}
+        <section className="grid gap-1 border-t border-line-soft pt-6">
+          {children.length ? <h2 className="mb-1 text-[13px] font-medium text-fg-3">Subpáginas</h2> : null}
+          <ul className="-mx-2 grid gap-px">
+            {children.map((c) => (
+              <li key={c.id}>
+                <Link href={`/paginas/${c.id}`} className="flex h-9 items-center gap-2.5 rounded-ctl px-2 text-[13.5px] text-fg transition-colors hover:bg-fill-soft">
+                  <Icon name={kindIcon(c.kind)} className="size-4 shrink-0 text-fg-3" />
+                  <span className="truncate">{c.title}</span>
+                </Link>
+              </li>
+            ))}
+            <li>
+              <NewSubpageButton parentId={page.id} />
+            </li>
+          </ul>
         </section>
       )}
       {files.length ? (
-        <section className="grid gap-2 border-t border-line-soft pt-5">
-          <h2 className="text-[12px] font-medium text-fg-3">Arquivos da skill</h2>
+        <section className="grid gap-2 border-t border-line-soft pt-6">
+          <h2 className="text-[13px] font-medium text-fg-3">Arquivos da skill</h2>
           <ul className="grid gap-1 text-[13px]">
             {files.map((f) => (
               <li key={f.path} className="flex items-center gap-3">
@@ -136,8 +129,8 @@ export default async function PaginaPage({ params }: { params: Promise<{ id: str
         </section>
       ) : null}
       {versions.length ? (
-        <section className="grid gap-2 border-t border-line-soft pt-5">
-          <h2 className="text-[12px] font-medium text-fg-3">Versões publicadas</h2>
+        <section className="grid gap-2 border-t border-line-soft pt-6">
+          <h2 className="text-[13px] font-medium text-fg-3">Versões publicadas</h2>
           <ul className="grid gap-1 text-[13px]">
             {versions.map((v) => (
               <li key={v.id} className="flex items-center gap-3">
@@ -150,7 +143,7 @@ export default async function PaginaPage({ params }: { params: Promise<{ id: str
         </section>
       ) : null}
       {backPages.length || backTasks.length || outAccounts.length ? (
-        <section className="grid gap-3 border-t border-line-soft pt-5">
+        <section className="grid gap-3 border-t border-line-soft pt-6">
           {outAccounts.length ? (
             <div>
               <h2 className="mb-1.5 text-[12px] font-medium text-fg-3">Esta página liga a</h2>
@@ -168,7 +161,7 @@ export default async function PaginaPage({ params }: { params: Promise<{ id: str
           ) : null}
         </section>
       ) : null}
-      </div>
+      </article>
     </div>
   );
 }
