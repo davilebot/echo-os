@@ -109,3 +109,14 @@ describe('passo em paralelo', () => {
     expect((await tasksOf(accountId)).find((t) => t.title === 'Vai ter nova sessão?')!.dueOn).toBe(plus(3));
   });
 });
+
+describe('dia útil', () => {
+  it('pula feriados móveis: Carnaval, Sexta-feira Santa e Corpus Christi', async () => {
+    const { easter } = await import('@/lib/format');
+    expect(easter(2026)).toBe('2026-04-05');
+    expect(easter(2027)).toBe('2027-03-28');
+    expect(workday('2027-02-08')).toBe('2027-02-10'); // segunda e terça de Carnaval
+    expect(workday('2026-04-03')).toBe('2026-04-06'); // Sexta-feira Santa, depois o fim de semana
+    expect(workday('2026-06-04')).toBe('2026-06-05'); // Corpus Christi
+  });
+});

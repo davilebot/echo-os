@@ -252,7 +252,7 @@ async function main() {
     .returning();
 
   /* Rotinas dos serviços: a do responsável e, quando faz sentido, a do gestor dele */
-  type StepIn = { kind?: s.StepKind; type?: string; title: string; delay: number; jump?: number; ends?: boolean; parallel?: boolean; checklist?: Array<{ text: string; required: boolean }>; page?: number };
+  type StepIn = { kind?: s.StepKind; type?: string; title: string; delay: number; jump?: number; waitFor?: string; ends?: boolean; parallel?: boolean; checklist?: Array<{ text: string; required: boolean }>; page?: number };
   const routine = async (serviceId: number, audience: s.RoutineAudience, name: string, list: StepIn[]) => {
     const [r] = await db.insert(s.projectTemplates).values({ serviceId, audience, name }).returning();
     const rows = await db
@@ -260,6 +260,11 @@ async function main() {
       .values(list.map((st, position) => ({ templateId: r.id, position, kind: st.kind ?? 'passo', taskTypeId: st.kind === 'repetir' ? null : tt[st.kind === 'decisao' ? 'Decisão' : st.type ?? 'Tarefa'], title: st.title, delayDays: st.delay, endsOnboarding: st.ends ?? false, parallel: st.parallel ?? false, checklist: st.checklist ?? [], instructionsPageId: st.page ?? null })))
       .returning();
     for (const [i, st] of list.entries()) if (st.jump !== undefined) await db.update(s.templateSteps).set({ jumpToStepId: rows[st.jump].id }).where(eq(s.templateSteps.id, rows[i].id));
+    for (const [i, st] of list.entries()) {
+      if (!st.waitFor) continue;
+      const [w] = await db.select({ id: s.templateSteps.id }).from(s.templateSteps).innerJoin(s.projectTemplates, eq(s.projectTemplates.id, s.templateSteps.templateId)).where(and(eq(s.projectTemplates.serviceId, serviceId), eq(s.templateSteps.title, st.waitFor)));
+      await db.update(s.templateSteps).set({ waitForStepId: w.id }).where(eq(s.templateSteps.id, rows[i].id));
+    }
     return r;
   };
   await routine(svLeads.id, 'responsavel', 'Ciclo de Leads', [
@@ -275,7 +280,7 @@ async function main() {
   ]);
   await routine(svLeads.id, 'gestor', 'Acompanhamento do gestor · Leads', [
     { title: 'Conferir se o kickoff aconteceu', delay: 5 },
-    { title: 'Revisar a primeira entrega com o responsável', delay: 10 },
+    { title: 'Revisar a primeira entrega com o responsável', delay: 2, waitFor: 'Entregar a lista do ciclo' },
     { kind: 'decisao', title: 'Precisa intervir na conta?', delay: 20, jump: 4 },
     { type: 'Reunião', title: 'Conversar com o responsável sobre a conta', delay: 2 },
     { kind: 'repetir', title: 'Próximo ciclo', delay: 10, jump: 2 },

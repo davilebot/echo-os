@@ -447,6 +447,8 @@ export const templateSteps = pgTable('template_steps', {
   delayDays: integer('delay_days').notNull().default(0),
   /** Decisão: para onde vai no "não" (vazio encerra). Repetir: para onde volta. */
   jumpToStepId: integer('jump_to_step_id'),
+  /** Passo de outra rotina do mesmo serviço que precisa estar concluído antes deste começar (ex.: revisar a primeira entrega espera a entrega). */
+  waitForStepId: integer('wait_for_step_id'),
   endsOnboarding: boolean('ends_onboarding').notNull().default(false),
   /** Passo em paralelo: conta do mesmo ponto que o passo anterior e a rotina segue sem esperar por ele. */
   parallel: boolean('parallel').notNull().default(false),

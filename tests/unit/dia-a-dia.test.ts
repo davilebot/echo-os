@@ -23,8 +23,8 @@ describe('uso do dia a dia', () => {
     const [icpBefore, approvedBefore, checkBefore] = [await dueOf(icp.id), await dueOf(approved.id), await dueOf(check.id)];
 
     const result = await updateTask(kickoff.id, 'dueOn', addDays(await dueOf(kickoff.id), 7));
-    // Os 2 passos seguintes e a rotina do gestor do mesmo serviço, que vem depois do kickoff.
-    expect(result).toMatchObject({ ok: true, moved: 5 });
+    // Os 2 passos seguintes e a conferência do gestor. A revisão da primeira entrega ainda nem existe: espera a entrega.
+    expect(result).toMatchObject({ ok: true, moved: 3 });
     expect(await dueOf(check.id)).toBe(addDays(checkBefore!, 7));
     expect(await dueOf(icp.id)).toBe(addDays(icpBefore, 7));
     expect(await dueOf(approved.id)).toBe(addDays(approvedBefore, 7));

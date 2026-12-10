@@ -2,7 +2,7 @@
  * Motor das rotinas. Sem 'server-only' de propósito: o seed usa o mesmo código
  * que as telas, então a demonstração nasce exatamente como nasceria de verdade.
  */
-import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 
 import * as s from '@/db/schema';
@@ -56,6 +56,8 @@ async function generateFrom(db: DB, project: typeof s.projects.$inferSelect, ste
   for (let i = startIndex; i < steps.length; i++) {
     const step = steps[i];
     if (step.kind === 'repetir') break;
+    // Passo que espera outra rotina: só nasce quando o passo esperado for concluído (releaseWaiting).
+    if (step.waitForStepId && !(await waitedDone(db, project.id, step.waitForStepId))) break;
     const due = workday(addDays(date, step.delayDays));
     const typeId = step.kind === 'decisao' ? decision ?? step.taskTypeId : step.taskTypeId;
     if (!typeId) throw new Error(`Passo sem tipo: ${step.title}`);
@@ -84,6 +86,30 @@ async function generateFrom(db: DB, project: typeof s.projects.$inferSelect, ste
     if (step.parallel) continue;
     prev = task.id;
     date = due;
+  }
+  return created;
+}
+
+async function waitedDone(db: DB, projectId: number, stepId: number) {
+  const [row] = await db.select({ id: s.tasks.id }).from(s.tasks).where(and(eq(s.tasks.projectId, projectId), eq(s.tasks.templateStepId, stepId), sql`${s.tasks.completedAt} is not null`)).limit(1);
+  return Boolean(row);
+}
+
+/**
+ * Concluiu um passo que outra rotina esperava: cria o passo que esperava (e os
+ * seguintes dele), contando o prazo a partir de hoje. Só na primeira vez.
+ */
+async function releaseWaiting(db: DB, project: typeof s.projects.$inferSelect, stepId: number, actorId: number, today: string) {
+  const waiting = await db.select().from(s.templateSteps).where(eq(s.templateSteps.waitForStepId, stepId));
+  const created: number[] = [];
+  for (const w of waiting) {
+    if (await occurrenceExists(db, project.id, w.id, 1)) continue;
+    const steps = await stepsOf(db, w.templateId);
+    const index = steps.findIndex((st) => st.id === w.id);
+    // O passo anterior da rotina que espera, se já existe, fica como dependência.
+    const before = index > 0 ? (await db.select({ id: s.tasks.id }).from(s.tasks).where(and(eq(s.tasks.projectId, project.id), eq(s.tasks.templateStepId, steps[index - 1].id))).orderBy(desc(s.tasks.id)).limit(1))[0] : undefined;
+    if (index > 0 && !before) continue;
+    created.push(...(await generateFrom(db, project, steps, index, today, before?.id ?? null, 1, actorId)));
   }
   return created;
 }
@@ -154,6 +180,7 @@ export async function advanceRoutine(db: DB, taskId: number, actorId: number, to
   const index = steps.findIndex((st) => st.id === task.templateStepId);
   if (index < 0) return [];
   const step = steps[index];
+  const released = await releaseWaiting(db, project, step.id, actorId, today);
 
   // Fim do onboarding: o item do contrato passa para operação.
   if (step.endsOnboarding && project.contractItemId) {
@@ -161,7 +188,7 @@ export async function advanceRoutine(db: DB, taskId: number, actorId: number, to
   }
 
   // Passo em paralelo é um ramo: termina nele, a rotina segue pelo caminho principal.
-  if (step.parallel) return [];
+  if (step.parallel) return released;
 
   // Já existe sucessora prevista no caminho principal: a liberação de prazos cuida dela.
   const [next] = await db
@@ -170,30 +197,30 @@ export async function advanceRoutine(db: DB, taskId: number, actorId: number, to
     .innerJoin(s.tasks, eq(s.tasks.id, s.taskDependencies.afterId))
     .leftJoin(s.templateSteps, eq(s.templateSteps.id, s.tasks.templateStepId))
     .where(and(eq(s.taskDependencies.beforeId, taskId), sql`coalesce(${s.templateSteps.parallel}, false) = false`));
-  if (next) return [];
+  if (next) return released;
 
   let target = index + 1;
   let occurrence = task.occurrence;
   let base = today;
   if (step.kind === 'decisao' && task.answer === 'nao') {
-    if (!step.jumpToStepId) return [];
+    if (!step.jumpToStepId) return released;
     target = steps.findIndex((st) => st.id === step.jumpToStepId);
   } else {
     // Os ramos em paralelo deste passo já nasceram com ele.
     while (steps[target]?.parallel) target++;
   }
   const after = steps[target];
-  if (!after) return [];
+  if (!after) return released;
   if (after.kind === 'repetir') {
-    if (!after.jumpToStepId) return [];
+    if (!after.jumpToStepId) return released;
     target = steps.findIndex((st) => st.id === after.jumpToStepId);
-    if (target < 0) return [];
+    if (target < 0) return released;
     occurrence += 1;
-    if (await occurrenceExists(db, project.id, steps[target].id, occurrence)) return [];
+    if (await occurrenceExists(db, project.id, steps[target].id, occurrence)) return released;
     base = await cycleBase(db, project.id, after, steps[target], task.occurrence, today);
   }
-  if (target < 0) return [];
-  return generateFrom(db, project, steps, target, base, task.id, occurrence, actorId);
+  if (target < 0) return released;
+  return [...released, ...(await generateFrom(db, project, steps, target, base, task.id, occurrence, actorId))];
 }
 
 /**
