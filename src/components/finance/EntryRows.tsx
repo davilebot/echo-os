@@ -7,7 +7,7 @@ import { STATUS_TEXT, STATUS_TONE } from './tones';
 /** Uma linha de lançamento: data, o que é, de quem, situação e valor. Clique abre a folha. */
 const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 /** Competência de outro mês que não o do vencimento: sem ela, duas mensalidades iguais parecem duplicadas. */
-const otherMonth = (e: EntryRow) => (e.accrualMonth.slice(0, 7) !== e.dueOn.slice(0, 7) ? `competência ${MONTHS[Number(e.accrualMonth.slice(5, 7)) - 1]}` : null);
+const otherMonth = (e: EntryRow) => e.periodStart && e.periodEnd ? `vigência ${shortDate(e.periodStart)} a ${shortDate(e.periodEnd)}` : (e.accrualMonth.slice(0, 7) !== e.dueOn.slice(0, 7) ? `competência ${MONTHS[Number(e.accrualMonth.slice(5, 7)) - 1]}` : null);
 
 export function EntryLine({ entry, showDate = true, amount = 'total' }: { entry: EntryRow; showDate?: boolean; amount?: 'total' | 'open' }) {
   const who = entry.kind === 'receita' ? entry.client : (entry.supplier ?? entry.client);

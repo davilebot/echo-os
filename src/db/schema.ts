@@ -732,6 +732,9 @@ export const ledgerEntries = pgTable(
     amountCents: cents('amount_cents').notNull(),
     accrualMonth: date('accrual_month').notNull(),
     dueOn: date('due_on').notNull(),
+    /** Mês de vigência da cobrança de contrato (aniversário: 15/07 a 14/08). */
+    periodStart: date('period_start'),
+    periodEnd: date('period_end'),
     /** Conta financeira prevista (de onde sai ou para onde entra). */
     finAccountId: integer('fin_account_id').references(() => finAccounts.id),
     accountId: integer('account_id').references(() => accounts.id),

@@ -44,6 +44,20 @@ export function monthEnd(key: string): string {
   return addDays(monthStart(addMonths(key, 1)), -1);
 }
 
+/**
+ * Mês de vigência que começa no mês `key`, contado do aniversário do serviço
+ * (começou 15/07: 15/07 a 14/08, 15/08 a 14/09). A cobrança vence no primeiro
+ * dia de cobrança do contrato dentro desse mês de vigência; sem dia definido,
+ * vence no primeiro dia da vigência.
+ */
+export function billingPeriod(startOn: string, key: string, billingDay: number | null) {
+  const day = Number(startOn.slice(8, 10));
+  const start = dayIn(key, day);
+  const end = addDays(dayIn(addMonths(key, 1), day), -1);
+  const due = billingDay ? (billingDay >= Number(start.slice(8, 10)) ? dayIn(key, billingDay) : dayIn(addMonths(key, 1), billingDay)) : start;
+  return { start, end, dueOn: due };
+}
+
 /** Dia do mês ajustado ao último dia quando o mês é mais curto (31 em fevereiro vira 28). */
 export function dayIn(key: string, day: number): string {
   const last = Number(monthEnd(key).slice(8, 10));
@@ -73,8 +87,7 @@ export function parseMonth(value: string | string[] | undefined): string {
  * Valor de um item num mês. O item guarda o valor de hoje; as mudanças de
  * contrato dizem quanto valia antes. Vale a última mudança até o início do mês.
  */
-function amountAt(item: { amountCents: number }, changes: Array<{ effectiveOn: string; beforeCents: number | null; afterCents: number | null }>, key: string): number {
-  const start = monthStart(key);
+function amountAt(item: { amountCents: number }, changes: Array<{ effectiveOn: string; beforeCents: number | null; afterCents: number | null }>, start: string): number {
   const sorted = [...changes].sort((a, b) => a.effectiveOn.localeCompare(b.effectiveOn));
   const past = sorted.filter((c) => c.effectiveOn <= start && c.afterCents !== null);
   if (past.length) return past.at(-1)!.afterCents!;
@@ -116,7 +129,7 @@ export async function syncContractCharges(actorId: number): Promise<void> {
     where e.origin = 'contrato' and e.canceled_at is not null and e.contract_item_id = i.id and i.contract_id = c.id
       and e.cancel_reason in ('Contrato pausado', 'Contrato encerrado', 'Fora da vigência do contrato')
       and c.status = 'ativo' and e.due_on >= ${today}::date
-      and e.accrual_month <= coalesce(i.end_on, c.end_on, 'infinity'::date)`);
+      and coalesce(e.period_start, e.accrual_month) <= coalesce(i.end_on, c.end_on, 'infinity'::date)`);
 }
 
 export async function ensureGenerated(keys: string[], createdById: number): Promise<void> {
@@ -166,15 +179,18 @@ export async function ensureGenerated(keys: string[], createdById: number): Prom
     if (revenueCat) {
       for (const item of items) {
         const itemEnd = item.endOn ?? item.contractEnd;
-        if (item.startOn > end || (itemEnd && itemEnd < start) || item.phase === 'pausado' || item.phase === 'encerrado') continue;
+        const period = billingPeriod(item.startOn, key, item.billingDay);
+        if (period.start < item.startOn || (itemEnd && itemEnd < period.start) || item.phase === 'pausado' || item.phase === 'encerrado') continue;
         if (item.billing === 'contratacao' && monthKey(item.startOn) !== key) continue;
         rows.push({
           kind: 'receita',
           title: `${item.service} · ${item.client}`,
           categoryId: revenueCat.id,
-          amountCents: amountAt(item, changes.filter((c) => c.itemId === item.id), key),
+          amountCents: amountAt(item, changes.filter((c) => c.itemId === item.id), period.start),
           accrualMonth: start,
-          dueOn: dayIn(key, item.billingDay ?? 10),
+          dueOn: period.dueOn,
+          periodStart: period.start,
+          periodEnd: item.billing === 'contratacao' ? null : period.end,
           finAccountId: asaas?.id ?? null,
           accountId: item.accountId,
           contractId: item.contractId,
@@ -242,6 +258,8 @@ export type EntryRow = {
   paidCents: number;
   openCents: number;
   accrualMonth: string;
+  periodStart: string | null;
+  periodEnd: string | null;
   dueOn: string;
   lastPaidOn: string | null;
   status: EntryStatus;
@@ -297,6 +315,8 @@ export async function listEntries(f: EntryFilter = {}): Promise<EntryRow[]> {
       title: ledgerEntries.title,
       amountCents: ledgerEntries.amountCents,
       accrualMonth: ledgerEntries.accrualMonth,
+      periodStart: ledgerEntries.periodStart,
+      periodEnd: ledgerEntries.periodEnd,
       dueOn: ledgerEntries.dueOn,
       origin: ledgerEntries.origin,
       note: ledgerEntries.note,

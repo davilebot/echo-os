@@ -450,7 +450,7 @@ async function ServicesTab({ id, detail, money$, today, me }: { id: number; deta
             footer={
               money$ && c.status === 'ativo' ? (
                 <span>
-                  Cada serviço mensal vira uma cobrança prevista {c.billingDay ? `todo dia ${c.billingDay}` : 'todo mês (dia 10 até você definir o dia de cobrança)'} no{' '}
+                  O mês de cada serviço conta da data em que ele começou (começou dia 15, vai de 15 a 14). A cobrança vence {c.billingDay ? `no dia ${c.billingDay} que cai dentro desse mês` : 'no primeiro dia desse mês, até você definir o dia de cobrança'} e aparece no{' '}
                   <Link href="/financeiro/receber" className="font-medium text-accent hover:underline">Financeiro</Link>.
                 </span>
               ) : c.status === 'pausado' ? 'Pausado: não gera cobrança nem conta na mensalidade enquanto estiver assim.' : null

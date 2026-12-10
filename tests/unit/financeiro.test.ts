@@ -40,3 +40,15 @@ describe('baixas', () => {
     expect(result.ok).toBe(false);
   });
 });
+
+describe('mês de vigência', () => {
+  it('conta do aniversário do serviço e vence dentro da vigência', async () => {
+    const { billingPeriod } = await import('@/lib/finance');
+    expect(billingPeriod('2026-07-15', '2026-07', 10)).toEqual({ start: '2026-07-15', end: '2026-08-14', dueOn: '2026-08-10' });
+    expect(billingPeriod('2026-07-15', '2026-08', 20)).toEqual({ start: '2026-08-15', end: '2026-09-14', dueOn: '2026-08-20' });
+    expect(billingPeriod('2026-07-15', '2026-09', null).dueOn).toBe('2026-09-15');
+    // Começou dia 31: fevereiro vai de 28/02 a 30/03, sem buraco nem sobreposição.
+    expect(billingPeriod('2026-01-31', '2026-01', 5)).toEqual({ start: '2026-01-31', end: '2026-02-27', dueOn: '2026-02-05' });
+    expect(billingPeriod('2026-01-31', '2026-02', 5)).toEqual({ start: '2026-02-28', end: '2026-03-30', dueOn: '2026-03-05' });
+  });
+});
