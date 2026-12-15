@@ -1,9 +1,9 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useRef, useState, useTransition } from 'react';
+import { useState, useTransition } from 'react';
 
-import { discardHandoff, importFichas, publishHandoff, reconcileHandoffs, retryHandoffBilling, type BillingChoice } from '@/app/(app)/account-actions';
+import { discardHandoff, publishHandoff, reconcileHandoffs, retryHandoffBilling, type BillingChoice } from '@/app/(app)/account-actions';
 import { useToast } from '@/components/toast';
 import { Badge, Button } from '@/components/ui';
 import { money, shortDate, todayISO } from '@/lib/format';
@@ -33,7 +33,6 @@ export function HandoffInbox({ items, issues, people, segments, meId, services }
   const toast = useToast();
   const [open, setOpen] = useState<PendingHandoff | null>(null);
   const [busy, start] = useTransition();
-  const file = useRef<HTMLInputElement>(null);
 
   const act = (call: () => Promise<{ ok: boolean; error?: string }>, done: string) =>
     start(async () => {
@@ -68,28 +67,6 @@ export function HandoffInbox({ items, issues, people, segments, meId, services }
           >
             Buscar no Autentique
           </Button>
-          <Button variant="secondary" size="sm" disabled={busy} onClick={() => file.current?.click()}>
-            Importar fichas do Tally
-          </Button>
-          <input
-            ref={file}
-            type="file"
-            accept=".csv,text/csv"
-            hidden
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              e.target.value = '';
-              if (!f) return;
-              const form = new FormData();
-              form.set('arquivo', f);
-              start(async () => {
-                const r = await importFichas(form);
-                if (!r.ok) return toast(r.error);
-                toast(`${r.added} ${r.added === 1 ? 'ficha nova' : 'fichas novas'} de ${r.total}`);
-                router.refresh();
-              });
-            }}
-          />
         </div>
       </header>
 
@@ -103,7 +80,7 @@ export function HandoffInbox({ items, issues, people, segments, meId, services }
                   {h.title}, assinado em {shortDate(h.signedOn)}
                 </p>
               </div>
-              {h.prefill.existingAccount ? <Badge tone="amber">Já é cliente</Badge> : h.prefill.fichaFound ? <Badge tone="green">Com ficha</Badge> : <Badge>Sem ficha</Badge>}
+              {h.prefill.existingAccount ? <Badge tone="amber">Já é cliente</Badge> : h.prefill.fromPdf ? <Badge tone="green">Lido do contrato</Badge> : <Badge>Completar à mão</Badge>}
               <div className="flex gap-2">
                 <Button size="sm" variant="ghost" disabled={busy} onClick={() => act(() => discardHandoff(h.id), 'Sugestão descartada')}>
                   Descartar
@@ -150,9 +127,13 @@ function PublishSheet({ handoff: h, onClose, ...options }: { handoff: PendingHan
   const facts = [
     p.client ? `Assinou pelo cliente: ${p.client.name}${p.client.email ? ` (${p.client.email})` : ''}` : null,
     p.financeName || p.financePhone ? `Financeiro: ${[p.financeName, p.financePhone].filter(Boolean).join(', ')}` : null,
-    p.billingRule ? `Regra de faturamento: ${p.billingRule}` : null,
+    p.monthlyCents ? `Mensalidade: ${money(p.monthlyCents)}${p.billingDay ? `, todo dia ${p.billingDay}` : ''}` : null,
+    p.leadsPerMonth ? `Meta: ${p.leadsPerMonth} leads por mês` : null,
     p.address ? `Endereço: ${p.address}` : null,
   ].filter(Boolean);
+  const leads = /echoconnect/i.test(h.title) ? options.services.find((sv) => /lead/i.test(sv.name)) : undefined;
+  const endOn = p.months ? new Date(Date.UTC(Number(h.signedOn.slice(0, 4)), Number(h.signedOn.slice(5, 7)) - 1 + p.months, Number(h.signedOn.slice(8, 10)) - 1)).toISOString().slice(0, 10) : null;
+  const due = p.firstDueOn && p.firstDueOn >= todayISO() ? p.firstDueOn : firstDue(p.billingDay);
   return (
     <ClientSheet
       {...options}
@@ -164,19 +145,20 @@ function PublishSheet({ handoff: h, onClose, ...options }: { handoff: PendingHan
         cnpj: p.cnpj,
         city: p.city,
         uf: p.uf,
-        contract: { startOn: h.signedOn, endOn: null, autoRenew: false, billingDay: p.billingDay, loyaltyMonths: null, adjustIndex: null, adjustMonth: null, documentUrl: `${window.location.origin}/api/autentique/${h.documentId}` },
+        contract: { startOn: h.signedOn, endOn, autoRenew: p.autoRenew, billingDay: p.billingDay, loyaltyMonths: p.months, adjustIndex: p.adjustIndex, adjustMonth: p.adjustIndex ? Number(h.signedOn.slice(5, 7)) : null, documentUrl: `${window.location.origin}/api/autentique/${h.documentId}` },
+        items: leads && p.monthlyCents ? [{ serviceId: leads.id, amount: (p.monthlyCents / 100).toFixed(2).replace('.', ','), billing: 'mensal' }] : undefined,
       }}
       note={
         <div className="grid gap-1 rounded-inner bg-sunken px-4 py-3 text-[12.5px] text-fg-2">
           <p className="font-medium text-fg">{h.title}</p>
           {facts.map((f) => <p key={f}>{f}</p>)}
-          {!p.fichaFound ? <p className="text-fg-3">Nenhuma ficha do Tally com o email de quem assinou. Confira CNPJ e cidade.</p> : null}
+          {!p.fromPdf ? <p className="text-fg-3">Não deu para ler CNPJ e valor deste contrato. Complete à mão.</p> : null}
         </div>
       }
       extra={(totals) => (
         <>
           <SectionTitle>Cobrança no Asaas</SectionTitle>
-          <Label text="Email do financeiro do cliente" className="sm:col-span-2" hint="Vira o contato financeiro do cliente e recebe boleto e recibo do Asaas."><input name="billingEmail" type="email" defaultValue={p.financeEmail ?? p.client?.email ?? ''} className={field} /></Label>
+          <Label text="Email do financeiro do cliente" className="sm:col-span-2" hint="Vira o contato financeiro do cliente e recebe boleto e recibo do Asaas."><input name="billingEmail" type="email" defaultValue={p.financeEmail ?? ''} className={field} /></Label>
           <label className="flex items-center gap-2.5 text-[13.5px] sm:col-span-2">
             <input type="checkbox" checked={bill} onChange={(e) => setBill(e.target.checked)} className="size-4 accent-[var(--pri)]" /> Criar o cliente e a assinatura no Asaas ao publicar
           </label>
@@ -187,7 +169,7 @@ function PublishSheet({ handoff: h, onClose, ...options }: { handoff: PendingHan
                   {PAY.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
                 </select>
               </Label>
-              <Label text="Primeiro vencimento"><input name="firstDueOn" type="date" required defaultValue={firstDue(p.billingDay)} className={field} /></Label>
+              <Label text="Primeiro vencimento"><input name="firstDueOn" type="date" required defaultValue={due} className={field} /></Label>
               <p className="text-[12.5px] text-fg-3 sm:col-span-2">
                 {totals.monthly ? `Assinatura mensal de ${money(totals.monthly)}` : 'Sem valor mensal: nenhuma assinatura será criada'}
                 {totals.once ? `, mais uma cobrança de ${money(totals.once)} na contratação` : ''}.

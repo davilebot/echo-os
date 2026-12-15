@@ -9,7 +9,7 @@ import { accountContacts, accounts, auditLog, contacts, contractChanges, handoff
 import { canSeeAccount } from '@/lib/access';
 import { ensureBilling, ensureCustomer, type BillingType } from '@/lib/asaas';
 import { searchDocuments, type AutentiqueDoc } from '@/lib/autentique';
-import { importFichasCsv, reconcileDocuments } from '@/lib/handoff';
+import { prefill, reconcileDocuments } from '@/lib/handoff';
 import { syncContractCharges } from '@/lib/finance';
 import { todayISO } from '@/lib/format';
 import { provisionItem } from '@/lib/routine-engine';
@@ -277,8 +277,8 @@ export async function publishHandoff(handoffId: number, input: ClientInput, bill
     const [h] = await db.select().from(handoffs).where(eq(handoffs.id, handoffId));
     if (!h || h.status !== 'pendente') return { ok: false, error: 'Esta sugestão já foi publicada ou descartada.' };
     const email = billing.email.trim().toLowerCase() || null;
-    const internal = new Set((await db.select({ email: people.email }).from(people)).map((p) => p.email.split('@')[1]?.toLowerCase()));
-    const client = h.signers.find((s) => s.email && !internal.has(s.email.split('@')[1])) ?? null;
+    const internal = new Set((await db.select({ email: people.email }).from(people)).map((p) => p.email.split('@')[1]?.toLowerCase()).filter((d): d is string => Boolean(d)));
+    const facts = prefill(h, internal, null);
     const r = await insertClient(me.id, input, async (tx, ids) => {
       const claimed = await tx
         .update(handoffs)
@@ -289,8 +289,8 @@ export async function publishHandoff(handoffId: number, input: ClientInput, bill
       if (!claimed.length) throw new Error('Esta sugestão já foi publicada.');
       await tx.update(contracts).set({ signedOn: h.signedOn }).where(eq(contracts.id, ids.contractId));
       const newContacts = [
-        ...(client ? [{ name: client.name, email: client.email, phone: client.phone, title: 'Representante legal', roles: ['decisor'] as ContactRole[] }] : []),
-        ...(email ? [{ name: 'Financeiro', email, phone: null, title: 'Financeiro', roles: ['financeiro'] as ContactRole[] }] : []),
+        ...(facts.client ? [{ name: facts.client.name, email: facts.client.email, phone: null, title: 'Representante legal', roles: ['decisor'] as ContactRole[] }] : []),
+        ...(email || facts.financeName ? [{ name: facts.financeName ?? 'Financeiro', email, phone: facts.financePhone, title: 'Financeiro', roles: ['financeiro'] as ContactRole[] }] : []),
       ];
       const [org] = await tx.select({ id: accounts.organizationId }).from(accounts).where(eq(accounts.id, ids.accountId));
       for (const [n, p] of newContacts.entries()) {
@@ -338,19 +338,5 @@ export async function reconcileHandoffs(): Promise<{ ok: true; created: number }
     return { ok: true, created };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : 'Não foi possível buscar no Autentique.' };
-  }
-}
-
-export async function importFichas(form: FormData): Promise<{ ok: true; added: number; total: number } | { ok: false; error: string }> {
-  try {
-    await board();
-    const file = form.get('arquivo');
-    if (!(file instanceof File) || file.size === 0) return { ok: false, error: 'Escolha o CSV exportado do Tally.' };
-    if (file.size > 5_000_000) return { ok: false, error: 'O arquivo passa de 5 MB.' };
-    const r = await importFichasCsv(await file.text());
-    revalidatePath('/clientes');
-    return { ok: true, ...r };
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : 'Não foi possível importar.' };
   }
 }

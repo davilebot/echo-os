@@ -1,5 +1,5 @@
 {
-  "id": "da498c3f-a976-4f09-9b59-866d210d3331",
+  "id": "27cc9537-70a7-4b66-a768-19ba915640b0",
   "prevId": "becdc2d9-0d66-4313-a073-5f9e6a3891c9",
   "version": "7",
   "dialect": "postgresql",
@@ -1784,94 +1784,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.fichas": {
-      "name": "fichas",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "serial",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "submission_id": {
-          "name": "submission_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "submitted_at": {
-          "name": "submitted_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "cnpj": {
-          "name": "cnpj",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "sign_email": {
-          "name": "sign_email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "answers": {
-          "name": "answers",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "fichas_cnpj": {
-          "name": "fichas_cnpj",
-          "columns": [
-            {
-              "expression": "cnpj",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "fichas_sign_email": {
-          "name": "fichas_sign_email",
-          "columns": [
-            {
-              "expression": "sign_email",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "fichas_submission_id_unique": {
-          "name": "fichas_submission_id_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "submission_id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.fin_accounts": {
       "name": "fin_accounts",
       "schema": "",
@@ -2435,6 +2347,12 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true
+        },
+        "extracted": {
+          "name": "extracted",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
         },
         "status": {
           "name": "status",

@@ -1,4 +1,6 @@
 import { sql } from 'drizzle-orm';
+
+import type { ContractFacts } from '@/lib/contract-pdf';
 import {
   bigint,
   customType,
@@ -335,6 +337,8 @@ export const handoffs = pgTable('handoffs', {
   title: text('title').notNull(),
   signedOn: date('signed_on').notNull(),
   signers: jsonb('signers').$type<Signer[]>().notNull(),
+  /** O que deu para ler do PDF assinado (CNPJ, valor, vencimento); vazio se o PDF não abriu. */
+  extracted: jsonb('extracted').$type<ContractFacts>(),
   status: text('status').$type<'pendente' | 'publicado' | 'descartado'>().notNull().default('pendente'),
   accountId: integer('account_id').references(() => accounts.id),
   contractId: integer('contract_id').references(() => contracts.id),
@@ -347,20 +351,6 @@ export const handoffs = pgTable('handoffs', {
   createdAt: created(),
 });
 
-/** Ficha cadastral do Tally: os dados que o contrato não traz (CNPJ, endereço, financeiro). */
-export const fichas = pgTable(
-  'fichas',
-  {
-    id: serial('id').primaryKey(),
-    submissionId: text('submission_id').notNull().unique(),
-    submittedAt: timestamp('submitted_at', { withTimezone: true }).notNull(),
-    cnpj: text('cnpj'),
-    signEmail: text('sign_email'),
-    /** Cada pergunta do formulário pelo título, como o Tally manda. */
-    answers: jsonb('answers').$type<Record<string, string>>().notNull(),
-  },
-  (t) => [index('fichas_cnpj').on(t.cnpj), index('fichas_sign_email').on(t.signEmail)],
-);
 
 export type ItemPhase = 'onboarding' | 'ongoing' | 'pausado' | 'encerrado';
 

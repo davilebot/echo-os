@@ -238,7 +238,7 @@ export function NewClientButton(props: { people: Option[]; segments: Option[]; m
   );
 }
 
-export type ClientInitial = { tradeName: string; cnpj: string; city: string; uf: string; contract: ContractValues };
+export type ClientInitial = { tradeName: string; cnpj: string; city: string; uf: string; contract: ContractValues; items?: Array<{ serviceId: number; amount: string; billing: Billing }> };
 export type { ServiceOption };
 
 /**
@@ -259,7 +259,9 @@ export function ClientSheet({ people, segments, meId, services, initial, title, 
   onSubmit: (input: ClientInput, form: FormData) => Promise<void>;
 }) {
   const first = services[0];
-  const [lines, setLines] = useState<Line[]>(first ? [{ key: 1, serviceId: first.id, amount: '', billing: first.billing, ownerId: '' }] : []);
+  const [lines, setLines] = useState<Line[]>(
+    initial?.items?.length ? initial.items.map((i, n) => ({ key: n + 1, ...i, ownerId: '' })) : first ? [{ key: 1, serviceId: first.id, amount: '', billing: first.billing, ownerId: '' }] : [],
+  );
   const [pending, start] = useTransition();
   const sum = (b: Billing) => lines.filter((l) => l.billing === b).reduce((t, l) => t + (parseMoney(l.amount) || 0), 0);
   return (

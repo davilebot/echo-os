@@ -1,14 +1,13 @@
-import { createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 
 import { discardHandoff, publishHandoff, retryHandoffBilling } from '@/app/(app)/account-actions';
 import { POST as autentiqueHook } from '@/app/api/webhooks/autentique/route';
-import { POST as tallyHook } from '@/app/api/webhooks/tally/route';
 import { POST as asaasHook } from '@/app/api/webhooks/asaas/route';
 import { db } from '@/db';
 import * as s from '@/db/schema';
-import { importFichasCsv, nameFromTitle, parseCsv, pendingHandoffs, receiveDocument, ufOf } from '@/lib/handoff';
+import { readContractText } from '@/lib/contract-pdf';
+import { nameFromTitle, pendingHandoffs, receiveDocument } from '@/lib/handoff';
 import { todayISO } from '@/lib/format';
 import { DAVI, LUIZ, actAs } from '../support/actor';
 import { personId } from '../support/factory';
@@ -26,7 +25,6 @@ beforeEach(() => {
   process.env.AUTENTIQUE_TOKEN = 'token';
   process.env.ASAAS_API_KEY = 'chave';
   process.env.AUTENTIQUE_WEBHOOK_SEGREDO = 'segredo-autentique';
-  process.env.TALLY_SIGNING_SECRET = 'segredo-tally';
   process.env.ASAAS_WEBHOOK_TOKEN = 'token-asaas-webhook-com-mais-de-32-caracteres';
   vi.stubGlobal('fetch', async (url: string, init?: { method?: string; body?: string }) => {
     const method = init?.method ?? 'GET';
@@ -59,22 +57,41 @@ const signedDoc = (id: string, clientEmail: string) => {
   };
 };
 
-const CSV = `Submission ID,Respondent ID,Submitted at,Informações da Empresa,CNPJ,Estado,CEP,Cidade,Endereço,Complemento,E-mail para assinatura,Informações adicionais - Financeiro,"Possui regra de faturamento? Qual?",Dia de vencimento para pagamento
-abc123,r1,2026-11-20 12:00:00,Padaria Fictícia,"11.222.333/0001-81",São Paulo,01000-000,São Paulo,"Rua A, 1",Sala 2,cliente@padaria.exemplo,financeiro@padaria.exemplo,Não,Dia 15
-`;
+/* Trecho com o formato do contrato padrão da Echo (dados fictícios). */
+const CONTRATO = `CONTRATO DE PRESTAÇÃO DE SERVIÇOS EchoConnect — Plano Trimestral Padrão QUALIFICAÇÃO DAS PARTES CONTRATANTE:
+  Razão Social PADARIA FICTÍCIA LTDA CNPJ 11.222.333/0001-81 Endereço Rua A, 10 — Curitiba/PR — CEP 80000-000
+  Representante Legal Marta Ribeiro CPF do Representante 111.222.333-44 E-mail marta@padaria.exemplo
+  Contato Financeiro Lia Souza — (41) 3000-0000 E-mail para Nota Fiscal nf@padaria.exemplo
+  CONTRATADA: Razão Social ECHO HUB LTDA CNPJ 37.602.227/0001-17
+  2.1. A meta mensal de entrega é de 150 (cento e cinquenta) leads qualificados
+  4.1. O presente contrato entra em vigor na data de sua assinatura e vigorará pelo prazo de 3 (três) meses
+  4.2. Findo o prazo inicial, o contrato será automaticamente renovado por iguais períodos
+  5.1. a CONTRATANTE pagará à CONTRATADA o valor fixo de R$ 1.848,50 (mil reais) mensais.
+  5.2. O pagamento será realizado mensalmente, até o dia 3 (três) de cada mês.
+  5.3. O primeiro pagamento será devido até 03/12/2026, 7 (sete) dias após a assinatura.
+  5.6. Os valores poderão ser reajustados anualmente pelo IPCA acumulado`;
 
 describe('peças puras', () => {
-  it('nome pelo título, UF pelo estado e CSV com aspas', () => {
+  it('nome pelo título', () => {
     expect(nameFromTitle('EchoConnect - Trimestral Padrão - Kessler Dimer Balen')).toBe('Kessler Dimer Balen');
     expect(nameFromTitle('EchoConnect - Trimestral Padrão - KAN.GURU (2)')).toBe('KAN.GURU');
-    expect(ufOf('São Paulo')).toBe('SP');
-    expect(ufOf('pr')).toBe('PR');
-    expect(parseCsv('a,"b, c","d ""e"""\n1,2,3')).toEqual([['a', 'b, c', 'd "e"'], ['1', '2', '3']]);
+  });
+
+  it('lê os campos do contrato padrão', () => {
+    expect(readContractText(CONTRATO)).toEqual({
+      legalName: 'PADARIA FICTÍCIA LTDA', cnpj: '11222333000181', address: 'Rua A, 10 — Curitiba/PR — CEP 80000-000', city: 'Curitiba', uf: 'PR',
+      representative: 'Marta Ribeiro', email: 'marta@padaria.exemplo', financeName: 'Lia Souza', financePhone: '(41) 3000-0000', invoiceEmail: 'nf@padaria.exemplo',
+      monthlyCents: 1_848_50, billingDay: 3, firstDueOn: '2026-12-03', months: 3, autoRenew: true, adjustIndex: 'IPCA', leadsPerMonth: 150,
+    });
+  });
+
+  it('contrato de outro modelo não quebra: o que não acha fica vazio', () => {
+    expect(readContractText('Termo de parceria sem tabela')).toMatchObject({ cnpj: null, monthlyCents: null, billingDay: null, autoRenew: false });
   });
 });
 
 describe('contrato assinado vira cliente sugerido', () => {
-  it('cria uma vez só, ignora testemunha que falta, avisa a diretoria e cruza com a ficha', async () => {
+  it('cria uma vez só, ignora testemunha que falta e avisa a diretoria', async () => {
     await actAs(DAVI);
     signedDoc('doc-padaria-1', 'cliente@padaria.exemplo');
     expect(await receiveDocument('doc-padaria-1')).toBe('criado');
@@ -83,11 +100,9 @@ describe('contrato assinado vira cliente sugerido', () => {
     const notes = await db.select().from(s.notifications).where(eq(s.notifications.event, 'contrato_assinado'));
     expect(notes.map((n) => n.personId)).toContain(davi);
 
-    expect(await importFichasCsv(CSV)).toEqual({ added: 1, total: 1 });
-    expect(await importFichasCsv(CSV)).toEqual({ added: 0, total: 1 });
     const [h] = await pendingHandoffs();
-    expect(h.prefill).toMatchObject({ tradeName: 'Padaria Fictícia', cnpj: '11222333000181', uf: 'SP', billingDay: 15, financeEmail: 'financeiro@padaria.exemplo', fichaFound: true, billingRule: null });
-    expect(h.prefill.client?.email).toBe('cliente@padaria.exemplo');
+    // PDF fictício não abre: a sugestão nasce do mesmo jeito, com o nome do título e quem assinou.
+    expect(h.prefill).toMatchObject({ tradeName: 'Padaria Fictícia', fromPdf: false, client: { email: 'cliente@padaria.exemplo' } });
   });
 
   it('documento com assinatura de responsável faltando não vira sugestão', async () => {
@@ -147,16 +162,6 @@ describe('webhooks', () => {
     expect((await autentiqueHook(post('https://os.exemplo/api/webhooks/autentique?chave=errada', event))).status).toBe(401);
     const ok = await autentiqueHook(post('https://os.exemplo/api/webhooks/autentique?chave=segredo-autentique', event));
     expect(await ok.json()).toMatchObject({ ok: true, message: 'criado' });
-  });
-
-  it('Tally: confere a assinatura e grava a ficha', async () => {
-    const body = { eventId: 'e1', eventType: 'FORM_RESPONSE', data: { submissionId: 'tally-1', createdAt: '2026-12-10T10:00:00Z', fields: [{ label: 'CNPJ', value: '11.222.333/0001-81' }, { label: 'Estado', value: ['op1'], options: [{ id: 'op1', text: 'Paraná' }] }] } };
-    const raw = JSON.stringify(body);
-    expect((await tallyHook(post('https://os.exemplo/api/webhooks/tally', body, { 'tally-signature': 'x' }))).status).toBe(401);
-    const sig = createHmac('sha256', 'segredo-tally').update(raw).digest('base64');
-    expect((await tallyHook(post('https://os.exemplo/api/webhooks/tally', body, { 'tally-signature': sig }))).status).toBe(200);
-    const [f] = await db.select().from(s.fichas).where(eq(s.fichas.submissionId, 'tally-1'));
-    expect(f).toMatchObject({ cnpj: '11222333000181', answers: { Estado: 'Paraná' } });
   });
 
   it('Asaas: recusa sem o token', async () => {
