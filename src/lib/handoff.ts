@@ -4,7 +4,7 @@ import { and, desc, eq, inArray, isNotNull } from 'drizzle-orm';
 
 import { db } from '@/db';
 import { accounts, handoffs, notifications, organizations, people, roles, type Signer } from '@/db/schema';
-import { documentFile, getDocument, recentFinished } from './autentique';
+import { documentFile, fetchPdf, getDocument, recentFinished, type SignedDoc } from './autentique';
 import { pdfText, readContractText, type ContractFacts } from './contract-pdf';
 
 /*
@@ -17,9 +17,9 @@ import { pdfText, readContractText, type ContractFacts } from './contract-pdf';
    ========================================================================== */
 
 /** Campos do contrato lidos do PDF assinado. PDF que não abre não impede a sugestão. */
-async function readPdf(documentId: string): Promise<ContractFacts | null> {
+async function readPdf(doc: SignedDoc): Promise<ContractFacts | null> {
   try {
-    const { pdf } = await documentFile(documentId);
+    const pdf = doc.signedUrl ? await fetchPdf(doc.signedUrl) : (await documentFile(doc.id)).pdf;
     return readContractText(await pdfText(new Uint8Array(await pdf.arrayBuffer())));
   } catch {
     return null;
@@ -27,19 +27,20 @@ async function readPdf(documentId: string): Promise<ContractFacts | null> {
 }
 
 /**
- * Chamado pelo webhook e pela conferência. Lê o documento na API (nunca confia
- * no aviso) e cria a sugestão só quando todos os signatários, fora as
- * testemunhas, assinaram. Rodar de novo não duplica.
+ * Chamado pelo webhook (com o documento que veio no aviso) e pela conferência
+ * (só o id, relido na API). Cria a sugestão só quando todos os signatários,
+ * fora as testemunhas, assinaram. Rodar de novo não duplica.
  */
-export async function receiveDocument(documentId: string): Promise<'criado' | 'ja_existe' | 'incompleto'> {
+export async function receiveDocument(input: string | SignedDoc): Promise<'criado' | 'ja_existe' | 'incompleto'> {
+  const documentId = typeof input === 'string' ? input : input.id;
   const [known] = await db.select({ id: handoffs.id }).from(handoffs).where(eq(handoffs.autentiqueDocumentId, documentId));
   if (known) return 'ja_existe';
-  const doc = await getDocument(documentId);
+  const doc = typeof input === 'string' ? await getDocument(input) : input;
   if (!doc.signedOn) return 'incompleto';
-  const extracted = await readPdf(doc.id);
+  const extracted = await readPdf(doc);
   const [row] = await db
     .insert(handoffs)
-    .values({ autentiqueDocumentId: doc.id, title: doc.name.slice(0, 300), signedOn: doc.signedOn, signers: doc.people, extracted })
+    .values({ autentiqueDocumentId: doc.id, title: doc.name.slice(0, 300), signedOn: doc.signedOn, signers: doc.people, extracted, signedUrl: doc.signedUrl })
     .onConflictDoNothing()
     .returning({ id: handoffs.id });
   if (!row) return 'ja_existe';

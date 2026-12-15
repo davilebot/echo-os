@@ -1,3 +1,4 @@
+import { readSignedDoc } from '@/lib/autentique';
 import { receiveDocument } from '@/lib/handoff';
 import { hmac, reply, same } from '@/lib/webhooks';
 
@@ -6,7 +7,8 @@ export const dynamic = 'force-dynamic';
 /**
  * Aviso do Autentique (evento document.finished). Confere o segredo da URL
  * (o botão "Autenticação" do Autentique é do plano Pro) e, se vier, a assinatura
- * HMAC. O documento é relido na API, então o conteúdo do aviso só diz qual é.
+ * HMAC. O aviso traz o documento inteiro; só sem ele (formato antigo) o
+ * documento é relido na API, o que exige AUTENTIQUE_TOKEN.
  */
 export async function POST(request: Request) {
   const raw = await request.text();
@@ -21,12 +23,15 @@ export async function POST(request: Request) {
   } catch {
     return reply(400, 'JSON inválido.');
   }
-  const event = (body.event && typeof body.event === 'object' ? body.event : body) as { type?: string; data?: { id?: string; object?: { id?: string } } };
+  const event = (body.event && typeof body.event === 'object' ? body.event : body) as { type?: string; data?: { id?: string; object?: unknown } & Record<string, unknown> };
+  // Só as chaves, sem dados pessoais: serve para ajustar o leitor se o Autentique mudar o formato.
+  console.info('[autentique] aviso', event.type, Object.keys(event.data ?? {}).join(','));
   if (event.type !== 'document.finished') return reply(200, `Ignorado: ${event.type ?? 'sem tipo'}.`);
-  const id = event.data?.id ?? event.data?.object?.id;
+  const doc = readSignedDoc(event.data) ?? readSignedDoc(event.data?.object);
+  const id = doc?.id ?? event.data?.id;
   if (!id) return reply(400, 'Aviso sem id de documento.');
   try {
-    return reply(200, await receiveDocument(String(id)));
+    return reply(200, await receiveDocument(doc ?? String(id)));
   } catch (e) {
     // 500 faz o Autentique tentar de novo; a conferência cobre se ele desistir.
     return reply(500, e instanceof Error ? e.message : 'Falhou.');

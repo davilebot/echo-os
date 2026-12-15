@@ -41,9 +41,9 @@ export default async function ClientesPage({ searchParams }: { searchParams: Pro
         db.select({ id: services.id, name: services.name, billing: services.billingDefault, routines: sql<number>`(select count(*) from project_templates r where r.service_id = "services"."id")::int` }).from(services).where(eq(services.active, true)).orderBy(asc(services.name)),
       ])
     : [[], [], []];
-  // Contratos assinados no Autentique esperando a diretoria (só aparece com o Autentique ligado ou algo pendente).
+  // Contratos assinados no Autentique esperando a diretoria (chegam pelo webhook).
   const [handoffList, issues] = me.role === 'diretoria' ? await Promise.all([pendingHandoffs(), billingIssues()]) : [[], []];
-  const showInbox = me.role === 'diretoria' && (Boolean(process.env.AUTENTIQUE_TOKEN) || handoffList.length > 0 || issues.length > 0);
+  const showInbox = me.role === 'diretoria' && (Boolean(process.env.AUTENTIQUE_WEBHOOK_SEGREDO) || handoffList.length > 0 || issues.length > 0);
   return (
     <>
       <PageHeader
@@ -57,7 +57,7 @@ export default async function ClientesPage({ searchParams }: { searchParams: Pro
       />
       <div className="mx-auto grid w-full max-w-[1180px] grid-cols-[minmax(0,1fr)] gap-6 px-5 pt-4 pb-36 md:px-12">
         <ClientsNav current="clientes" />
-        {showInbox ? <HandoffInbox items={handoffList} issues={issues} people={team} segments={segments} meId={me.id} services={catalog} /> : null}
+        {showInbox ? <HandoffInbox canSearch={Boolean(process.env.AUTENTIQUE_TOKEN)} items={handoffList} issues={issues} people={team} segments={segments} meId={me.id} services={catalog} /> : null}
         {all.length > 1 ? (
           <FilterBar
             search="Buscar cliente"

@@ -272,12 +272,16 @@ export type BillingType = 'BOLETO' | 'PIX' | 'CREDIT_CARD' | 'UNDEFINED';
  */
 export async function ensureBilling(input: { contractId: number; customerId: string; billingType: BillingType; monthlyCents: number; firstDueOn: string; endOn: string | null; onceCents: number; description: string }): Promise<void> {
   const ref = `echoos-contrato-${input.contractId}`;
-  if (input.monthlyCents > 0) {
-    const [found] = await listAll('/subscriptions', Created, `&externalReference=${ref}`);
-    const id = found?.id ?? Created.parse(await api('/subscriptions', { method: 'POST', body: { customer: input.customerId, billingType: input.billingType, value: input.monthlyCents / 100, nextDueDate: input.firstDueOn, cycle: 'MONTHLY', description: input.description, endDate: input.endOn ?? undefined, externalReference: ref } })).id;
+  // Cliente antigo já cobrado à mão no Asaas: adota a assinatura que existe em vez de cobrar duas vezes.
+  const active = await listAll('/subscriptions', Created, `&customer=${input.customerId}&status=ACTIVE`);
+  const [ours] = await listAll('/subscriptions', Created, `&externalReference=${ref}`);
+  if (!ours && active.length > 1) throw new Error(`Este cliente já tem ${active.length} assinaturas ativas no Asaas. Nada foi criado para não cobrar em dobro; ajuste no Asaas e tente de novo.`);
+  const adopted = !ours && active.length === 1 ? active[0] : null;
+  if (input.monthlyCents > 0 || adopted) {
+    const id = ours?.id ?? adopted?.id ?? Created.parse(await api('/subscriptions', { method: 'POST', body: { customer: input.customerId, billingType: input.billingType, value: input.monthlyCents / 100, nextDueDate: input.firstDueOn, cycle: 'MONTHLY', description: input.description, endDate: input.endOn ?? undefined, externalReference: ref } })).id;
     await db.update(contracts).set({ asaasSubscriptionId: id }).where(eq(contracts.id, input.contractId));
   }
-  if (input.onceCents > 0) {
+  if (input.onceCents > 0 && !adopted) {
     const onceRef = `${ref}-contratacao`;
     const [found] = await listAll('/payments', Created, `&externalReference=${onceRef}`);
     if (!found) await api('/payments', { method: 'POST', body: { customer: input.customerId, billingType: input.billingType, value: input.onceCents / 100, dueDate: input.firstDueOn, description: `${input.description} (contratação)`, externalReference: onceRef } });

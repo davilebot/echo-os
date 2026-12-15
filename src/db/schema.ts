@@ -339,6 +339,8 @@ export const handoffs = pgTable('handoffs', {
   signers: jsonb('signers').$type<Signer[]>().notNull(),
   /** O que deu para ler do PDF assinado (CNPJ, valor, vencimento); vazio se o PDF não abriu. */
   extracted: jsonb('extracted').$type<ContractFacts>(),
+  /** Link do PDF assinado que veio no aviso do Autentique. */
+  signedUrl: text('signed_url'),
   status: text('status').$type<'pendente' | 'publicado' | 'descartado'>().notNull().default('pendente'),
   accountId: integer('account_id').references(() => accounts.id),
   contractId: integer('contract_id').references(() => contracts.id),

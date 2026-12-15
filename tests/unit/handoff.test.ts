@@ -17,11 +17,13 @@ type Call = { url: string; method: string; body: unknown };
 let calls: Call[] = [];
 let docs: Record<string, { name: string; signers: Array<{ name: string; email: string; signedAt: string | null; action?: string }> }> = {};
 let asaasFails = false;
+let existingSubs: string[] = [];
 
 beforeEach(() => {
   calls = [];
   docs = {};
   asaasFails = false;
+  existingSubs = [];
   process.env.AUTENTIQUE_TOKEN = 'token';
   process.env.ASAAS_API_KEY = 'chave';
   process.env.AUTENTIQUE_WEBHOOK_SEGREDO = 'segredo-autentique';
@@ -31,6 +33,7 @@ beforeEach(() => {
     const body = init?.body ? JSON.parse(init.body) : null;
     calls.push({ url, method, body });
     const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
+    if (url.endsWith('.pdf')) return new Response('não é um PDF');
     if (url.includes('autentique')) {
       const id = /document\(id: "([^"]+)"\)/.exec(body.query)?.[1] ?? '';
       const d = docs[id];
@@ -38,8 +41,9 @@ beforeEach(() => {
       return json({ data: { document: { id, name: d.name, created_at: '2026-12-01 10:00:00', signatures: d.signers.map((x) => ({ name: x.name, email: x.email, action: { name: x.action ?? 'SIGN' }, signed: x.signedAt ? { created_at: `${x.signedAt} 10:00:00` } : null, user: { name: x.name, email: x.email, phone: null, cpf: null, cnpj: null, company: null } })) } } });
     }
     if (asaasFails && method === 'POST') return json({ errors: [{ description: 'CPF/CNPJ inválido' }] }, 400);
+    if (method === 'GET' && url.includes('/subscriptions') && url.includes('status=ACTIVE')) return json({ hasMore: false, data: existingSubs.map((id) => ({ id })) });
     if (method === 'GET') return json({ hasMore: false, data: [] });
-    if (url.endsWith('/customers')) return json({ id: 'cus_novo' });
+    if (url.endsWith('/customers')) return json({ id: `cus_${body.cpfCnpj}` });
     if (url.endsWith('/subscriptions')) return json({ id: 'sub_novo' });
     return json({ id: 'pay_novo' });
   });
@@ -135,11 +139,34 @@ describe('contrato assinado vira cliente sugerido', () => {
     calls = [];
     expect(await retryHandoffBilling(h.id)).toEqual({ ok: true });
     const sub = calls.find((c) => c.url.endsWith('/subscriptions') && c.method === 'POST');
-    expect(sub?.body).toMatchObject({ customer: 'cus_novo', value: 2000, nextDueDate: '2027-01-15', cycle: 'MONTHLY', billingType: 'BOLETO', externalReference: `echoos-contrato-${contract.id}` });
+    expect(sub?.body).toMatchObject({ customer: 'cus_11222333000181', value: 2000, nextDueDate: '2027-01-15', cycle: 'MONTHLY', billingType: 'BOLETO', externalReference: `echoos-contrato-${contract.id}` });
     const [after] = await db.select().from(s.contracts).where(eq(s.contracts.id, contract.id));
     expect(after.asaasSubscriptionId).toBe('sub_novo');
     const [account] = await db.select().from(s.accounts).where(eq(s.accounts.id, r.accountId));
-    expect(account.asaasCustomerId).toBe('cus_novo');
+    expect(account.asaasCustomerId).toBe('cus_11222333000181');
+  });
+
+  it('cliente que já tem assinatura no Asaas: adota a existente e não cobra em dobro', async () => {
+    await actAs(DAVI);
+    signedDoc('doc-padaria-4', 'antigo@padaria.exemplo');
+    await receiveDocument('doc-padaria-4');
+    const h = (await pendingHandoffs()).find((x) => x.documentId === 'doc-padaria-4')!;
+    existingSubs = ['sub_antiga'];
+    const input = {
+      tradeName: 'Padaria Antiga', cnpj: '11444777000161', city: 'São Paulo', uf: 'SP', segmentId: null, ownerId: await personId(LUIZ),
+      contract: { startOn: todayISO(), endOn: '', autoRenew: false, billingDay: 15, loyaltyMonths: null, adjustIndex: null, adjustMonth: null, documentUrl: '' },
+      items: [{ serviceId: (await db.select().from(s.services).limit(1))[0].id, amountCents: 1_000_00, billing: 'mensal' as const, ownerId: null }],
+    };
+    const r = await publishHandoff(h.id, input, { create: true, billingType: 'BOLETO', firstDueOn: '2027-01-15', email: '' });
+    expect(r).toMatchObject({ ok: true, asaasError: null });
+    expect(calls.some((c) => c.method === 'POST' && (c.url.endsWith('/subscriptions') || c.url.endsWith('/payments')))).toBe(false);
+    if (!r.ok) return;
+    const [contract] = await db.select().from(s.contracts).where(eq(s.contracts.accountId, r.accountId));
+    expect(contract.asaasSubscriptionId).toBe('sub_antiga');
+
+    existingSubs = ['a', 'b'];
+    await db.update(s.contracts).set({ asaasSubscriptionId: null }).where(eq(s.contracts.id, contract.id));
+    expect(await retryHandoffBilling(h.id)).toMatchObject({ ok: false });
   });
 
   it('só a diretoria publica ou descarta', async () => {
@@ -162,6 +189,26 @@ describe('webhooks', () => {
     expect((await autentiqueHook(post('https://os.exemplo/api/webhooks/autentique?chave=errada', event))).status).toBe(401);
     const ok = await autentiqueHook(post('https://os.exemplo/api/webhooks/autentique?chave=segredo-autentique', event));
     expect(await ok.json()).toMatchObject({ ok: true, message: 'criado' });
+  });
+
+  it('Autentique sem chave de API: o aviso já traz o documento e o link do PDF', async () => {
+    delete process.env.AUTENTIQUE_TOKEN;
+    const data = {
+      id: 'doc-so-aviso', object: 'document', name: 'EchoConnect - Trimestral Padrão - Serraria Fictícia',
+      files: { original: 'https://api.autentique.exemplo/o.pdf', signed: 'https://api.autentique.exemplo/assinado.pdf' },
+      signatures: [
+        { action: 'SIGN', signed: '2026-12-04 09:00:00', user: { name: 'Davi', email: 'davi@demo.echoos', cpf: null, cnpj: null } },
+        { action: 'SIGN', signed: '2026-12-05 11:00:00', user: { name: 'Dona Serraria', email: 'DONA@serraria.exemplo', cpf: '111.222.333-44', cnpj: null } },
+        { action: 'WITNESS', signed: null, user: { name: 'Testemunha', email: 't@exemplo.com' } },
+      ],
+    };
+    const res = await autentiqueHook(post('https://os.exemplo/api/webhooks/autentique?chave=segredo-autentique', { event: { type: 'document.finished', data } }));
+    expect(await res.json()).toMatchObject({ ok: true, message: 'criado' });
+    expect(calls.some((c) => c.url.includes('graphql'))).toBe(false);
+    expect(calls.map((c) => c.url)).toContain('https://api.autentique.exemplo/assinado.pdf');
+    const [h] = await db.select().from(s.handoffs).where(eq(s.handoffs.autentiqueDocumentId, 'doc-so-aviso'));
+    expect(h).toMatchObject({ signedOn: '2026-12-05', signedUrl: 'https://api.autentique.exemplo/assinado.pdf' });
+    expect(h.signers[1]).toMatchObject({ email: 'dona@serraria.exemplo', cpf: '11122233344' });
   });
 
   it('Asaas: recusa sem o token', async () => {

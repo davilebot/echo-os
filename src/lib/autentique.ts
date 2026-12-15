@@ -2,9 +2,12 @@ import 'server-only';
 
 import { z } from 'zod';
 
+import type { Signer } from '@/db/schema';
+
 /*
- * Leitura do Autentique (API GraphQL v2). O EchoOS só lista documentos e baixa
- * o PDF assinado; nada é criado nem assinado por aqui.
+ * Leitura do Autentique. O caminho principal é o webhook (o aviso já traz
+ * signatários e o link do PDF); a API GraphQL v2 é opcional, para busca e
+ * conferência, e só é usada com AUTENTIQUE_TOKEN. Nada é criado nem assinado por aqui.
  */
 
 const ENDPOINT = 'https://api.autentique.com.br/v2/graphql';
@@ -87,24 +90,73 @@ export async function documentFile(id: string): Promise<{ name: string; pdf: Res
   return { name: data.document.name, pdf };
 }
 
-const FullSignature = Signature.extend({
-  user: z.object({ name: z.string().nullish(), email: z.string().nullish(), phone: z.string().nullish(), cpf: z.string().nullish(), cnpj: z.string().nullish(), company: z.string().nullish() }).nullish(),
-});
-const FullDoc = Doc.extend({ signatures: z.array(FullSignature) });
+/** Documento assinado como o EchoOS guarda: quem assinou e o link do PDF assinado. */
+export type SignedDoc = { id: string; name: string; signedOn: string | null; people: Signer[]; signedUrl: string | null };
 
-/** Um documento com os signatários completos. Se a API recusar os campos de CPF e CNPJ, cai para os básicos. */
-export async function getDocument(id: string) {
+// O aviso e a API mudam de forma entre versões: ação vem como texto ou objeto, assinatura como data ou objeto.
+const Loose = z.object({
+  id: z.coerce.string(),
+  name: z.string().default('Contrato'),
+  files: z.object({ signed: z.string().nullish(), original: z.string().nullish() }).nullish(),
+  signatures: z.array(
+    z.object({
+      name: z.string().nullish(),
+      email: z.string().nullish(),
+      action: z.union([z.string(), z.object({ name: z.string() })]).nullish(),
+      signed: z.union([z.string(), z.object({ created_at: z.string() })]).nullish(),
+      user: z.object({ name: z.string().nullish(), email: z.string().nullish(), phone: z.string().nullish(), cpf: z.string().nullish(), cnpj: z.string().nullish(), company: z.string().nullish() }).nullish(),
+    }),
+  ),
+});
+
+const digits = (v: string | null | undefined) => v?.replace(/\D/g, '') || null;
+
+/** Concluído quando todo signatário (fora testemunhas e aprovadores) assinou. Aceita o aviso do webhook ou a resposta da API. */
+export function readSignedDoc(raw: unknown): SignedDoc | null {
+  const parsed = Loose.safeParse(raw);
+  if (!parsed.success) return null;
+  const d = parsed.data;
+  const signers = d.signatures.filter((s) => {
+    const action = typeof s.action === 'string' ? s.action : s.action?.name;
+    return (action ?? 'SIGN').toUpperCase() === 'SIGN';
+  });
+  const at = (s: (typeof signers)[number]) => (typeof s.signed === 'string' ? s.signed : s.signed?.created_at) ?? null;
+  const done = signers.length > 0 && signers.every((s) => at(s));
+  return {
+    id: d.id,
+    name: d.name,
+    signedOn: done ? signers.map((s) => at(s)!.slice(0, 10)).sort().at(-1)! : null,
+    people: signers.map((s) => ({
+      name: s.user?.name || s.name || s.user?.email || s.email || 'Sem nome',
+      email: (s.user?.email || s.email || null)?.toLowerCase() ?? null,
+      phone: s.user?.phone ?? null,
+      cpf: digits(s.user?.cpf),
+      cnpj: digits(s.user?.cnpj),
+      company: s.user?.company ?? null,
+    })),
+    signedUrl: d.files?.signed ?? null,
+  };
+}
+
+/** Um documento pela API (só quando há AUTENTIQUE_TOKEN). Se a API recusar os campos de CPF e CNPJ, cai para os básicos. */
+export async function getDocument(id: string): Promise<SignedDoc> {
   if (!/^[\w-]{8,80}$/.test(id)) throw new Error('Id de documento inválido.');
   const ask = (user: string) =>
-    gql(`query { document(id: "${id}") { id name created_at signatures { name email action { name } signed { created_at } ${user} } } }`, {}, z.object({ document: FullDoc }));
+    gql(`query { document(id: "${id}") { id name created_at files { signed } signatures { name email action { name } signed { created_at } ${user} } } }`, {}, z.object({ document: z.unknown() }));
   const data = await ask('user { name email phone cpf cnpj company }').catch(() => ask(''));
-  const d = data.document;
-  return {
-    ...readDoc(d),
-    people: d.signatures
-      .filter((s) => (s.action?.name ?? 'SIGN') === 'SIGN')
-      .map((s) => ({ name: s.user?.name || s.name || s.email || 'Sem nome', email: (s.user?.email || s.email || null)?.toLowerCase() ?? null, phone: s.user?.phone ?? null, cpf: s.user?.cpf?.replace(/\D/g, '') || null, cnpj: s.user?.cnpj?.replace(/\D/g, '') || null, company: s.user?.company ?? null })),
-  };
+  const doc = readSignedDoc(data.document);
+  if (!doc) throw new Error('O Autentique devolveu um documento em formato inesperado.');
+  return doc;
+}
+
+/** Baixa o PDF pelo link do aviso. O link costuma abrir sem chave; com AUTENTIQUE_TOKEN tenta de novo autenticado. */
+export async function fetchPdf(url: string): Promise<Response> {
+  if (!url.startsWith('https://')) throw new Error('Link de PDF inválido.');
+  let res = await fetch(url, { cache: 'no-store' });
+  const t = process.env.AUTENTIQUE_TOKEN;
+  if (!res.ok && t) res = await fetch(url, { headers: { Authorization: `Bearer ${t}` }, cache: 'no-store' });
+  if (!res.ok || !res.body) throw new Error(`O Autentique respondeu ${res.status} ao baixar o PDF.`);
+  return res;
 }
 
 /** Documentos mais recentes concluídos, para a conferência que cobre webhook perdido. */

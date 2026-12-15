@@ -28,7 +28,7 @@ function firstDue(day: number | null): string {
  * Contratos assinados no Autentique esperando a diretoria. Publicar cria o
  * cliente de verdade, com rotinas e cobrança no Asaas; descartar some com a sugestão.
  */
-export function HandoffInbox({ items, issues, people, segments, meId, services }: { items: PendingHandoff[]; issues: Issue[]; people: Option[]; segments: Option[]; meId: number; services: ServiceOption[] }) {
+export function HandoffInbox({ items, issues, people, segments, meId, services, canSearch }: { items: PendingHandoff[]; issues: Issue[]; canSearch: boolean; people: Option[]; segments: Option[]; meId: number; services: ServiceOption[] }) {
   const router = useRouter();
   const toast = useToast();
   const [open, setOpen] = useState<PendingHandoff | null>(null);
@@ -51,6 +51,7 @@ export function HandoffInbox({ items, issues, people, segments, meId, services }
             {items.length ? `${items.length} ${items.length === 1 ? 'contrato chegou' : 'contratos chegaram'} do Autentique. Revise para criar o cliente.` : 'Quando um contrato terminar de ser assinado no Autentique, ele aparece aqui.'}
           </p>
         </div>
+        {canSearch ? (
         <div className="flex flex-wrap gap-2">
           <Button
             variant="secondary"
@@ -68,6 +69,7 @@ export function HandoffInbox({ items, issues, people, segments, meId, services }
             Buscar no Autentique
           </Button>
         </div>
+        ) : null}
       </header>
 
       {items.length ? (
