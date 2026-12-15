@@ -4,7 +4,7 @@ import { and, eq, inArray, isNotNull, isNull, notInArray, sql } from 'drizzle-or
 import { z } from 'zod';
 
 import { db } from '@/db';
-import { accounts, finCategories, ledgerEntries, organizations, settlements } from '@/db/schema';
+import { accounts, contracts, finCategories, ledgerEntries, organizations, settlements } from '@/db/schema';
 import { asaasAccount, monthKey, monthStart, revenueCategory } from './finance';
 import { todayISO } from './format';
 
@@ -30,15 +30,29 @@ const Payment = z.object({
 });
 export type AsaasPayment = z.infer<typeof Payment>;
 
-async function listAll<T extends z.ZodTypeAny>(path: string, item: T): Promise<z.infer<T>[]> {
+/** Uma chamada à API do Asaas. Erro do Asaas vira mensagem legível com o motivo que ele deu. */
+async function api(path: string, init: { method?: 'GET' | 'POST'; body?: unknown } = {}): Promise<unknown> {
   const key = process.env.ASAAS_API_KEY;
-  if (!key) throw new Error('Configure a chave ASAAS_API_KEY para sincronizar com o Asaas.');
+  if (!key) throw new Error('Configure a chave ASAAS_API_KEY para usar o Asaas.');
   const base = process.env.ASAAS_API_URL ?? 'https://api.asaas.com/v3';
+  const res = await fetch(`${base}${path}`, {
+    method: init.method ?? 'GET',
+    headers: { access_token: key, 'User-Agent': 'EchoOS', ...(init.body ? { 'Content-Type': 'application/json' } : {}) },
+    body: init.body ? JSON.stringify(init.body) : undefined,
+    cache: 'no-store',
+  });
+  const json = await res.json().catch(() => null);
+  if (!res.ok) {
+    const why = z.object({ errors: z.array(z.object({ description: z.string() })) }).safeParse(json);
+    throw new Error(`O Asaas recusou (${res.status})${why.success ? `: ${why.data.errors.map((e) => e.description).join('; ')}` : '.'}`);
+  }
+  return json;
+}
+
+async function listAll<T extends z.ZodTypeAny>(path: string, item: T, query = ''): Promise<z.infer<T>[]> {
   const out: z.infer<T>[] = [];
   for (let offset = 0; ; offset += 100) {
-    const res = await fetch(`${base}${path}?limit=100&offset=${offset}`, { headers: { access_token: key, 'User-Agent': 'EchoOS' }, cache: 'no-store' });
-    if (!res.ok) throw new Error(`O Asaas respondeu ${res.status} ao listar ${path}.`);
-    const page = Page(item).parse(await res.json());
+    const page = Page(item).parse(await api(`${path}?limit=100&offset=${offset}${query}`));
     out.push(...page.data);
     if (!page.hasMore) return out;
   }
@@ -46,6 +60,7 @@ async function listAll<T extends z.ZodTypeAny>(path: string, item: T): Promise<z
 
 const PAID = new Set(['RECEIVED', 'CONFIRMED', 'RECEIVED_IN_CASH', 'DUNNING_RECEIVED']);
 const UNDONE: Record<string, string> = {
+  REMOVED: 'Removida no Asaas',
   REFUNDED: 'Estornada no Asaas',
   REFUND_REQUESTED: 'Estornada no Asaas',
   REFUND_IN_PROGRESS: 'Estornada no Asaas',
@@ -140,28 +155,13 @@ export async function syncAsaas(actorId: number): Promise<AsaasSyncResult> {
   const unlinked = customers.filter((c) => withPayments.has(c.id) && !link.has(c.id)).map((c) => ({ id: c.id, name: c.name }));
 
   // 2. Cada cobrança de cliente ligado vira receita; a taxa do Asaas vira despesa.
-  const revenue = await revenueCategory();
-  if (!revenue) throw new Error('Crie uma categoria de receita antes de sincronizar.');
-  // shortcut: acha a categoria da taxa pelo nome da base inicial; sem ela, a taxa não é lançada.
-  const [feeCat] = await db.select({ id: finCategories.id }).from(finCategories).where(and(eq(finCategories.kind, 'despesa'), sql`${finCategories.name} ilike 'taxas de cobran%'`)).limit(1);
-  const wallet = (await asaasAccount())?.id ?? null;
-  const known = new Set((await db.select({ id: ledgerEntries.externalId }).from(ledgerEntries).where(eq(ledgerEntries.origin, 'asaas'))).map((r) => r.id));
+  const ctx = await paymentContext();
   const seen: string[] = [];
   let count = 0;
   for (const p of payments) {
     const account = link.get(p.customer);
     if (!account) continue;
-    const r = readPayment(p);
-    const base = { accountId: account.id, finAccountId: wallet, dueOn: r.dueOn, paidOn: r.paidOn, canceled: r.canceled };
-    const title = `${p.description?.trim() || 'Cobrança do Asaas'} · ${account.name}`.slice(0, 200);
-    await applySpec({ ...base, externalId: p.id, kind: 'receita', title, categoryId: revenue.id, amountCents: r.amountCents }, actorId);
-    seen.push(p.id);
-    const feeId = `${p.id}:taxa`;
-    // A taxa só existe depois do pagamento; se a cobrança for desfeita, a taxa lançada cai junto.
-    if (feeCat && r.feeCents > 0 && (r.paidOn || (r.canceled && known.has(feeId)))) {
-      await applySpec({ ...base, externalId: feeId, kind: 'despesa', title: `Taxa do Asaas · ${account.name}`.slice(0, 200), categoryId: feeCat.id, amountCents: r.feeCents }, actorId);
-      seen.push(feeId);
-    }
+    seen.push(...(await applyPayment(p, account, ctx, actorId)));
     count++;
   }
 
@@ -179,6 +179,37 @@ export async function syncAsaas(actorId: number): Promise<AsaasSyncResult> {
       ));
   }
 
+  await replaceForecasts(actorId);
+
+  return { linked, payments: count, unlinked };
+}
+
+async function paymentContext() {
+  const revenue = await revenueCategory();
+  if (!revenue) throw new Error('Crie uma categoria de receita antes de sincronizar.');
+  // shortcut: acha a categoria da taxa pelo nome da base inicial; sem ela, a taxa não é lançada.
+  const [feeCat] = await db.select({ id: finCategories.id }).from(finCategories).where(and(eq(finCategories.kind, 'despesa'), sql`${finCategories.name} ilike 'taxas de cobran%'`)).limit(1);
+  const wallet = (await asaasAccount())?.id ?? null;
+  const known = new Set((await db.select({ id: ledgerEntries.externalId }).from(ledgerEntries).where(eq(ledgerEntries.origin, 'asaas'))).map((r) => r.id));
+  return { revenueId: revenue.id, feeCatId: feeCat?.id ?? null, wallet, known };
+}
+
+/** Uma cobrança do Asaas aplicada no financeiro. Devolve os ids externos que tocou. */
+async function applyPayment(p: AsaasPayment, account: { id: number; name: string }, ctx: Awaited<ReturnType<typeof paymentContext>>, actorId: number): Promise<string[]> {
+  const r = readPayment(p);
+  const base = { accountId: account.id, finAccountId: ctx.wallet, dueOn: r.dueOn, paidOn: r.paidOn, canceled: r.canceled };
+  const title = `${p.description?.trim() || 'Cobrança do Asaas'} · ${account.name}`.slice(0, 200);
+  await applySpec({ ...base, externalId: p.id, kind: 'receita', title, categoryId: ctx.revenueId, amountCents: r.amountCents }, actorId);
+  const feeId = `${p.id}:taxa`;
+  // A taxa só existe depois do pagamento; se a cobrança for desfeita, a taxa lançada cai junto.
+  if (ctx.feeCatId && r.feeCents > 0 && (r.paidOn || (r.canceled && ctx.known.has(feeId)))) {
+    await applySpec({ ...base, externalId: feeId, kind: 'despesa', title: `Taxa do Asaas · ${account.name}`.slice(0, 200), categoryId: ctx.feeCatId, amountCents: r.feeCents }, actorId);
+    return [p.id, feeId];
+  }
+  return [p.id];
+}
+
+async function replaceForecasts(actorId: number) {
   // 4. No mês de vencimento em que o Asaas já cobrou o cliente, a cobrança real substitui a prevista pelo contrato.
   // shortcut: vale por cliente e mês; um item cobrado fora do Asaas no mesmo mês precisa ser lançado à mão.
   await db.execute(sql`
@@ -187,8 +218,70 @@ export async function syncAsaas(actorId: number): Promise<AsaasSyncResult> {
       and not exists (select 1 from settlements s where s.entry_id = e.id and s.reversed_at is null)
       and exists (select 1 from ledger_entries a where a.origin = 'asaas' and a.kind = 'receita' and a.canceled_at is null
         and a.account_id = e.account_id and date_trunc('month', a.due_on) = date_trunc('month', e.due_on))`);
+}
 
-  return { linked, payments: count, unlinked };
+/** A conta do EchoOS de um cliente do Asaas; liga pelo CNPJ se ainda não estiver ligada. */
+async function accountFor(customerId: string): Promise<{ id: number; name: string } | null> {
+  const linkedTo = async () =>
+    (await db.select({ id: accounts.id, name: organizations.tradeName }).from(accounts).innerJoin(organizations, eq(organizations.id, accounts.organizationId)).where(eq(accounts.asaasCustomerId, customerId)))[0] ?? null;
+  const found = await linkedTo();
+  if (found) return found;
+  const c = Customer.parse(await api(`/customers/${encodeURIComponent(customerId)}`));
+  const cnpj = (c.cpfCnpj ?? '').replace(/\D/g, '');
+  if (cnpj.length !== 14) return null;
+  await db.execute(sql`update accounts a set asaas_customer_id = ${customerId} from organizations o
+    where o.id = a.organization_id and o.cnpj = ${cnpj} and a.asaas_customer_id is null
+      and not exists (select 1 from accounts x where x.asaas_customer_id = ${customerId})`);
+  return linkedTo();
+}
+
+/**
+ * Webhook do Asaas: o aviso só diz qual cobrança mudou. A cobrança é lida de
+ * novo na API, então um aviso falso ou repetido não muda nada.
+ */
+export async function syncPaymentById(paymentId: string, actorId: number): Promise<'aplicada' | 'sem cliente'> {
+  const p = Payment.extend({ deleted: z.boolean().nullish() }).parse(await api(`/payments/${encodeURIComponent(paymentId)}`));
+  const account = await accountFor(p.customer);
+  if (!account) return 'sem cliente';
+  await applyPayment(p.deleted ? { ...p, status: 'REMOVED' } : p, account, await paymentContext(), actorId);
+  await replaceForecasts(actorId);
+  return 'aplicada';
+}
+
+/* =============================================================================
+   Escrita: só ao publicar um cliente sugerido
+   ========================================================================== */
+
+const Created = z.object({ id: z.string() });
+
+/** Cliente no Asaas: reusa o que já tem o CNPJ, senão cria. */
+export async function ensureCustomer(input: { accountId: number; name: string; cnpj: string; email: string | null }): Promise<string> {
+  const [mine] = await db.select({ id: accounts.asaasCustomerId }).from(accounts).where(eq(accounts.id, input.accountId));
+  if (mine?.id) return mine.id;
+  const [existing] = await listAll('/customers', Customer, `&cpfCnpj=${input.cnpj}`);
+  const id = existing?.id ?? Created.parse(await api('/customers', { method: 'POST', body: { name: input.name, cpfCnpj: input.cnpj, email: input.email ?? undefined, externalReference: `echoos-conta-${input.accountId}`, notificationDisabled: false } })).id;
+  await db.update(accounts).set({ asaasCustomerId: id }).where(eq(accounts.id, input.accountId));
+  return id;
+}
+
+export type BillingType = 'BOLETO' | 'PIX' | 'CREDIT_CARD' | 'UNDEFINED';
+
+/**
+ * Assinatura mensal e, se houver, a cobrança de contratação. O id do contrato
+ * vai em externalReference e é procurado antes de criar: repetir nunca duplica.
+ */
+export async function ensureBilling(input: { contractId: number; customerId: string; billingType: BillingType; monthlyCents: number; firstDueOn: string; endOn: string | null; onceCents: number; description: string }): Promise<void> {
+  const ref = `echoos-contrato-${input.contractId}`;
+  if (input.monthlyCents > 0) {
+    const [found] = await listAll('/subscriptions', Created, `&externalReference=${ref}`);
+    const id = found?.id ?? Created.parse(await api('/subscriptions', { method: 'POST', body: { customer: input.customerId, billingType: input.billingType, value: input.monthlyCents / 100, nextDueDate: input.firstDueOn, cycle: 'MONTHLY', description: input.description, endDate: input.endOn ?? undefined, externalReference: ref } })).id;
+    await db.update(contracts).set({ asaasSubscriptionId: id }).where(eq(contracts.id, input.contractId));
+  }
+  if (input.onceCents > 0) {
+    const onceRef = `${ref}-contratacao`;
+    const [found] = await listAll('/payments', Created, `&externalReference=${onceRef}`);
+    if (!found) await api('/payments', { method: 'POST', body: { customer: input.customerId, billingType: input.billingType, value: input.onceCents / 100, dueDate: input.firstDueOn, description: `${input.description} (contratação)`, externalReference: onceRef } });
+  }
 }
 
 /** Liga à mão um cliente do Asaas que não bateu pelo CNPJ. */

@@ -86,3 +86,38 @@ export async function documentFile(id: string): Promise<{ name: string; pdf: Res
   if (!pdf.ok || !pdf.body) throw new Error(`O Autentique respondeu ${pdf.status} ao baixar o PDF.`);
   return { name: data.document.name, pdf };
 }
+
+const FullSignature = Signature.extend({
+  user: z.object({ name: z.string().nullish(), email: z.string().nullish(), phone: z.string().nullish(), cpf: z.string().nullish(), cnpj: z.string().nullish(), company: z.string().nullish() }).nullish(),
+});
+const FullDoc = Doc.extend({ signatures: z.array(FullSignature) });
+
+/** Um documento com os signatários completos. Se a API recusar os campos de CPF e CNPJ, cai para os básicos. */
+export async function getDocument(id: string) {
+  if (!/^[\w-]{8,80}$/.test(id)) throw new Error('Id de documento inválido.');
+  const ask = (user: string) =>
+    gql(`query { document(id: "${id}") { id name created_at signatures { name email action { name } signed { created_at } ${user} } } }`, {}, z.object({ document: FullDoc }));
+  const data = await ask('user { name email phone cpf cnpj company }').catch(() => ask(''));
+  const d = data.document;
+  return {
+    ...readDoc(d),
+    people: d.signatures
+      .filter((s) => (s.action?.name ?? 'SIGN') === 'SIGN')
+      .map((s) => ({ name: s.user?.name || s.name || s.email || 'Sem nome', email: (s.user?.email || s.email || null)?.toLowerCase() ?? null, phone: s.user?.phone ?? null, cpf: s.user?.cpf?.replace(/\D/g, '') || null, cnpj: s.user?.cnpj?.replace(/\D/g, '') || null, company: s.user?.company ?? null })),
+  };
+}
+
+/** Documentos mais recentes concluídos, para a conferência que cobre webhook perdido. */
+export async function recentFinished(pages = 2): Promise<string[]> {
+  const ids: string[] = [];
+  for (let page = 1; page <= pages; page++) {
+    const data = await gql(
+      `query($page: Int!) { documents(limit: 60, page: $page) { data { id name created_at signatures { name email action { name } signed { created_at } } } } }`,
+      { page },
+      z.object({ documents: z.object({ data: z.array(Doc) }) }),
+    );
+    ids.push(...data.documents.data.map(readDoc).filter((d) => d.signedOn).map((d) => d.id));
+    if (data.documents.data.length < 60) break;
+  }
+  return ids;
+}

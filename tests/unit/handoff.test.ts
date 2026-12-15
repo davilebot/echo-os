@@ -1,0 +1,165 @@
+import { createHmac } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eq } from 'drizzle-orm';
+
+import { discardHandoff, publishHandoff, retryHandoffBilling } from '@/app/(app)/account-actions';
+import { POST as autentiqueHook } from '@/app/api/webhooks/autentique/route';
+import { POST as tallyHook } from '@/app/api/webhooks/tally/route';
+import { POST as asaasHook } from '@/app/api/webhooks/asaas/route';
+import { db } from '@/db';
+import * as s from '@/db/schema';
+import { importFichasCsv, nameFromTitle, parseCsv, pendingHandoffs, receiveDocument, ufOf } from '@/lib/handoff';
+import { todayISO } from '@/lib/format';
+import { DAVI, LUIZ, actAs } from '../support/actor';
+import { personId } from '../support/factory';
+
+/* Autentique e Asaas fictícios: cada chamada é respondida por estas tabelas. */
+type Call = { url: string; method: string; body: unknown };
+let calls: Call[] = [];
+let docs: Record<string, { name: string; signers: Array<{ name: string; email: string; signedAt: string | null; action?: string }> }> = {};
+let asaasFails = false;
+
+beforeEach(() => {
+  calls = [];
+  docs = {};
+  asaasFails = false;
+  process.env.AUTENTIQUE_TOKEN = 'token';
+  process.env.ASAAS_API_KEY = 'chave';
+  process.env.AUTENTIQUE_WEBHOOK_SEGREDO = 'segredo-autentique';
+  process.env.TALLY_SIGNING_SECRET = 'segredo-tally';
+  process.env.ASAAS_WEBHOOK_TOKEN = 'token-asaas-webhook-com-mais-de-32-caracteres';
+  vi.stubGlobal('fetch', async (url: string, init?: { method?: string; body?: string }) => {
+    const method = init?.method ?? 'GET';
+    const body = init?.body ? JSON.parse(init.body) : null;
+    calls.push({ url, method, body });
+    const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
+    if (url.includes('autentique')) {
+      const id = /document\(id: "([^"]+)"\)/.exec(body.query)?.[1] ?? '';
+      const d = docs[id];
+      if (!d) return json({ errors: [{ message: 'not found' }] });
+      return json({ data: { document: { id, name: d.name, created_at: '2026-12-01 10:00:00', signatures: d.signers.map((x) => ({ name: x.name, email: x.email, action: { name: x.action ?? 'SIGN' }, signed: x.signedAt ? { created_at: `${x.signedAt} 10:00:00` } : null, user: { name: x.name, email: x.email, phone: null, cpf: null, cnpj: null, company: null } })) } } });
+    }
+    if (asaasFails && method === 'POST') return json({ errors: [{ description: 'CPF/CNPJ inválido' }] }, 400);
+    if (method === 'GET') return json({ hasMore: false, data: [] });
+    if (url.endsWith('/customers')) return json({ id: 'cus_novo' });
+    if (url.endsWith('/subscriptions')) return json({ id: 'sub_novo' });
+    return json({ id: 'pay_novo' });
+  });
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const signedDoc = (id: string, clientEmail: string) => {
+  docs[id] = {
+    name: 'EchoConnect - Trimestral Padrão - Padaria Fictícia',
+    signers: [
+      { name: 'Davi', email: 'davi@demo.echoos', signedAt: '2026-12-02' },
+      { name: 'Cliente Fictício', email: clientEmail, signedAt: '2026-12-03' },
+      { name: 'Testemunha', email: 'testemunha@exemplo.com', signedAt: null, action: 'WITNESS' },
+    ],
+  };
+};
+
+const CSV = `Submission ID,Respondent ID,Submitted at,Informações da Empresa,CNPJ,Estado,CEP,Cidade,Endereço,Complemento,E-mail para assinatura,Informações adicionais - Financeiro,"Possui regra de faturamento? Qual?",Dia de vencimento para pagamento
+abc123,r1,2026-11-20 12:00:00,Padaria Fictícia,"11.222.333/0001-81",São Paulo,01000-000,São Paulo,"Rua A, 1",Sala 2,cliente@padaria.exemplo,financeiro@padaria.exemplo,Não,Dia 15
+`;
+
+describe('peças puras', () => {
+  it('nome pelo título, UF pelo estado e CSV com aspas', () => {
+    expect(nameFromTitle('EchoConnect - Trimestral Padrão - Kessler Dimer Balen')).toBe('Kessler Dimer Balen');
+    expect(nameFromTitle('EchoConnect - Trimestral Padrão - KAN.GURU (2)')).toBe('KAN.GURU');
+    expect(ufOf('São Paulo')).toBe('SP');
+    expect(ufOf('pr')).toBe('PR');
+    expect(parseCsv('a,"b, c","d ""e"""\n1,2,3')).toEqual([['a', 'b, c', 'd "e"'], ['1', '2', '3']]);
+  });
+});
+
+describe('contrato assinado vira cliente sugerido', () => {
+  it('cria uma vez só, ignora testemunha que falta, avisa a diretoria e cruza com a ficha', async () => {
+    await actAs(DAVI);
+    signedDoc('doc-padaria-1', 'cliente@padaria.exemplo');
+    expect(await receiveDocument('doc-padaria-1')).toBe('criado');
+    expect(await receiveDocument('doc-padaria-1')).toBe('ja_existe');
+    const davi = await personId(DAVI);
+    const notes = await db.select().from(s.notifications).where(eq(s.notifications.event, 'contrato_assinado'));
+    expect(notes.map((n) => n.personId)).toContain(davi);
+
+    expect(await importFichasCsv(CSV)).toEqual({ added: 1, total: 1 });
+    expect(await importFichasCsv(CSV)).toEqual({ added: 0, total: 1 });
+    const [h] = await pendingHandoffs();
+    expect(h.prefill).toMatchObject({ tradeName: 'Padaria Fictícia', cnpj: '11222333000181', uf: 'SP', billingDay: 15, financeEmail: 'financeiro@padaria.exemplo', fichaFound: true, billingRule: null });
+    expect(h.prefill.client?.email).toBe('cliente@padaria.exemplo');
+  });
+
+  it('documento com assinatura de responsável faltando não vira sugestão', async () => {
+    docs['doc-incompleto'] = { name: 'Contrato', signers: [{ name: 'Cliente', email: 'x@y.exemplo', signedAt: null }] };
+    expect(await receiveDocument('doc-incompleto')).toBe('incompleto');
+  });
+
+  it('publicar cria cliente, contatos e cobrança no Asaas sem duplicar; recusa do Asaas fica para tentar de novo', async () => {
+    await actAs(DAVI);
+    signedDoc('doc-padaria-2', 'cliente@padaria.exemplo');
+    await receiveDocument('doc-padaria-2');
+    const [h] = await pendingHandoffs();
+    const input = {
+      tradeName: 'Padaria Fictícia', cnpj: '11222333000181', city: 'São Paulo', uf: 'SP', segmentId: null, ownerId: await personId(LUIZ),
+      contract: { startOn: todayISO(), endOn: '', autoRenew: false, billingDay: 15, loyaltyMonths: null, adjustIndex: null, adjustMonth: null, documentUrl: 'https://os.exemplo/api/autentique/doc-padaria-2' },
+      items: [{ serviceId: (await db.select().from(s.services).limit(1))[0].id, amountCents: 2_000_00, billing: 'mensal' as const, ownerId: null }],
+    };
+    asaasFails = true;
+    const r = await publishHandoff(h.id, input, { create: true, billingType: 'BOLETO', firstDueOn: '2027-01-15', email: 'financeiro@padaria.exemplo' });
+    expect(r).toMatchObject({ ok: true, asaasError: expect.stringContaining('CPF/CNPJ inválido') });
+    if (!r.ok) return;
+    expect(await publishHandoff(h.id, input, { create: false, billingType: 'BOLETO', firstDueOn: '', email: '' })).toMatchObject({ ok: false });
+
+    const [contract] = await db.select().from(s.contracts).where(eq(s.contracts.accountId, r.accountId));
+    expect(contract.signedOn).toBe('2026-12-03');
+    const contacts = await db.select().from(s.accountContacts).where(eq(s.accountContacts.accountId, r.accountId));
+    expect(contacts.map((c) => c.roles).flat().sort()).toEqual(['decisor', 'financeiro']);
+
+    asaasFails = false;
+    calls = [];
+    expect(await retryHandoffBilling(h.id)).toEqual({ ok: true });
+    const sub = calls.find((c) => c.url.endsWith('/subscriptions') && c.method === 'POST');
+    expect(sub?.body).toMatchObject({ customer: 'cus_novo', value: 2000, nextDueDate: '2027-01-15', cycle: 'MONTHLY', billingType: 'BOLETO', externalReference: `echoos-contrato-${contract.id}` });
+    const [after] = await db.select().from(s.contracts).where(eq(s.contracts.id, contract.id));
+    expect(after.asaasSubscriptionId).toBe('sub_novo');
+    const [account] = await db.select().from(s.accounts).where(eq(s.accounts.id, r.accountId));
+    expect(account.asaasCustomerId).toBe('cus_novo');
+  });
+
+  it('só a diretoria publica ou descarta', async () => {
+    signedDoc('doc-padaria-3', 'outro@padaria.exemplo');
+    await receiveDocument('doc-padaria-3');
+    const [h] = await db.select().from(s.handoffs).where(eq(s.handoffs.autentiqueDocumentId, 'doc-padaria-3'));
+    await actAs(LUIZ);
+    expect(await discardHandoff(h.id)).toMatchObject({ ok: false });
+    await actAs(DAVI);
+    expect(await discardHandoff(h.id)).toEqual({ ok: true });
+  });
+});
+
+describe('webhooks', () => {
+  const post = (url: string, body: unknown, headers: Record<string, string> = {}) => new Request(url, { method: 'POST', body: JSON.stringify(body), headers });
+
+  it('Autentique: recusa sem a chave e cria a sugestão com ela', async () => {
+    signedDoc('doc-webhook', 'webhook@padaria.exemplo');
+    const event = { event: { id: 'evt1', type: 'document.finished', data: { id: 'doc-webhook' } } };
+    expect((await autentiqueHook(post('https://os.exemplo/api/webhooks/autentique?chave=errada', event))).status).toBe(401);
+    const ok = await autentiqueHook(post('https://os.exemplo/api/webhooks/autentique?chave=segredo-autentique', event));
+    expect(await ok.json()).toMatchObject({ ok: true, message: 'criado' });
+  });
+
+  it('Tally: confere a assinatura e grava a ficha', async () => {
+    const body = { eventId: 'e1', eventType: 'FORM_RESPONSE', data: { submissionId: 'tally-1', createdAt: '2026-12-10T10:00:00Z', fields: [{ label: 'CNPJ', value: '11.222.333/0001-81' }, { label: 'Estado', value: ['op1'], options: [{ id: 'op1', text: 'Paraná' }] }] } };
+    const raw = JSON.stringify(body);
+    expect((await tallyHook(post('https://os.exemplo/api/webhooks/tally', body, { 'tally-signature': 'x' }))).status).toBe(401);
+    const sig = createHmac('sha256', 'segredo-tally').update(raw).digest('base64');
+    expect((await tallyHook(post('https://os.exemplo/api/webhooks/tally', body, { 'tally-signature': sig }))).status).toBe(200);
+    const [f] = await db.select().from(s.fichas).where(eq(s.fichas.submissionId, 'tally-1'));
+    expect(f).toMatchObject({ cnpj: '11222333000181', answers: { Estado: 'Paraná' } });
+  });
+
+  it('Asaas: recusa sem o token', async () => {
+    expect((await asaasHook(post('https://os.exemplo/api/webhooks/asaas', { event: 'PAYMENT_RECEIVED', payment: { id: 'pay_1' } }))).status).toBe(401);
+  });
+});

@@ -8,6 +8,8 @@ import { money, shortDate } from '@/lib/format';
 import { getMe } from '@/lib/session';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import { NewClientButton } from '@/components/clients/ClientForms';
+import { HandoffInbox } from '@/components/clients/Handoffs';
+import { billingIssues, pendingHandoffs } from '@/lib/handoff';
 import { ClientsNav } from '@/components/clients/ClientsNav';
 import { db } from '@/db';
 import { people, services, taxonomyValues } from '@/db/schema';
@@ -39,6 +41,9 @@ export default async function ClientesPage({ searchParams }: { searchParams: Pro
         db.select({ id: services.id, name: services.name, billing: services.billingDefault, routines: sql<number>`(select count(*) from project_templates r where r.service_id = "services"."id")::int` }).from(services).where(eq(services.active, true)).orderBy(asc(services.name)),
       ])
     : [[], [], []];
+  // Contratos assinados no Autentique esperando a diretoria (só aparece com o Autentique ligado ou algo pendente).
+  const [handoffList, issues] = me.role === 'diretoria' ? await Promise.all([pendingHandoffs(), billingIssues()]) : [[], []];
+  const showInbox = me.role === 'diretoria' && (Boolean(process.env.AUTENTIQUE_TOKEN) || handoffList.length > 0 || issues.length > 0);
   return (
     <>
       <PageHeader
@@ -52,6 +57,7 @@ export default async function ClientesPage({ searchParams }: { searchParams: Pro
       />
       <div className="mx-auto grid w-full max-w-[1180px] grid-cols-[minmax(0,1fr)] gap-6 px-5 pt-4 pb-36 md:px-12">
         <ClientsNav current="clientes" />
+        {showInbox ? <HandoffInbox items={handoffList} issues={issues} people={team} segments={segments} meId={me.id} services={catalog} /> : null}
         {all.length > 1 ? (
           <FilterBar
             search="Buscar cliente"

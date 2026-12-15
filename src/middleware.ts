@@ -17,4 +17,5 @@ export async function middleware(request: NextRequest) {
   return NextResponse.next();
 }
 
-export const config = { matcher: ['/((?!_next/|favicon.ico|api/health).*)'] };
+// Webhooks chegam sem sessão; cada rota confere o próprio segredo.
+export const config = { matcher: ['/((?!_next/|favicon.ico|api/health|api/webhooks/).*)'] };

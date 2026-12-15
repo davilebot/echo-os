@@ -318,8 +318,49 @@ export const contracts = pgTable('contracts', {
   documentUrl: text('document_url'),
   soldById: integer('sold_by_id').references(() => people.id),
   previousId: integer('previous_id'),
+  /** Assinatura criada no Asaas quando o cliente sugerido foi publicado. */
+  asaasSubscriptionId: text('asaas_subscription_id'),
   createdAt: created(),
 });
+
+export type Signer = { name: string; email: string | null; phone: string | null; cpf: string | null; cnpj: string | null; company: string | null };
+
+/**
+ * Cliente sugerido: nasce quando um documento termina de ser assinado no
+ * Autentique e espera a diretoria revisar. Publicar cria o cliente de verdade.
+ */
+export const handoffs = pgTable('handoffs', {
+  id: serial('id').primaryKey(),
+  autentiqueDocumentId: text('autentique_document_id').notNull().unique(),
+  title: text('title').notNull(),
+  signedOn: date('signed_on').notNull(),
+  signers: jsonb('signers').$type<Signer[]>().notNull(),
+  status: text('status').$type<'pendente' | 'publicado' | 'descartado'>().notNull().default('pendente'),
+  accountId: integer('account_id').references(() => accounts.id),
+  contractId: integer('contract_id').references(() => contracts.id),
+  /** O que foi escolhido para cobrar no Asaas ao publicar; guardado para tentar de novo. */
+  billing: jsonb('billing').$type<{ billingType: 'BOLETO' | 'PIX' | 'CREDIT_CARD' | 'UNDEFINED'; firstDueOn: string; email: string | null }>(),
+  /** Última recusa do Asaas ao criar cliente ou assinatura; vazio quando deu certo. */
+  asaasError: text('asaas_error'),
+  decidedById: integer('decided_by_id').references(() => people.id),
+  decidedAt: timestamp('decided_at', { withTimezone: true }),
+  createdAt: created(),
+});
+
+/** Ficha cadastral do Tally: os dados que o contrato não traz (CNPJ, endereço, financeiro). */
+export const fichas = pgTable(
+  'fichas',
+  {
+    id: serial('id').primaryKey(),
+    submissionId: text('submission_id').notNull().unique(),
+    submittedAt: timestamp('submitted_at', { withTimezone: true }).notNull(),
+    cnpj: text('cnpj'),
+    signEmail: text('sign_email'),
+    /** Cada pergunta do formulário pelo título, como o Tally manda. */
+    answers: jsonb('answers').$type<Record<string, string>>().notNull(),
+  },
+  (t) => [index('fichas_cnpj').on(t.cnpj), index('fichas_sign_email').on(t.signEmail)],
+);
 
 export type ItemPhase = 'onboarding' | 'ongoing' | 'pausado' | 'encerrado';
 
@@ -903,7 +944,7 @@ export const auditLog = pgTable(
 export const notifications = pgTable('notifications', {
   id: serial('id').primaryKey(),
   personId: integer('person_id').notNull().references(() => people.id),
-  event: text('event').$type<'mencao' | 'atribuicao' | 'bloqueio_resolvido' | 'prazo' | 'comentario'>().notNull(),
+  event: text('event').$type<'mencao' | 'atribuicao' | 'bloqueio_resolvido' | 'prazo' | 'comentario' | 'contrato_assinado'>().notNull(),
   entityType: text('entity_type').$type<EntityType>().notNull(),
   entityId: integer('entity_id').notNull(),
   title: text('title').notNull(),

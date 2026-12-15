@@ -66,19 +66,33 @@ ADMIN_PASSWORD=uma senha provisória com 10 caracteres ou mais
 
 Ligue **Auto Deploy** no serviço do app. A cada merge na `main`, o Easypanel monta de novo e sobe. As mudanças de banco entram sozinhas, sem apagar dados.
 
-## Asaas e Autentique (opcional)
+## Asaas, Autentique e Tally (opcional)
 
-As duas integrações só leem; nada é criado no Asaas nem no Autentique. Em **Environment**, adicione:
+Tudo liga por variáveis em **Environment** do serviço `echoos`. Sem elas, nada muda na tela.
 
 ```
-ASAAS_API_KEY=a chave do Asaas (Integrações, Chaves de API)
-AUTENTIQUE_TOKEN=a chave do Autentique (Configurações, API)
+ASAAS_API_KEY=chave do Asaas (Integrações, Chaves de API)
+ASAAS_WEBHOOK_TOKEN=um texto aleatório de 32 a 255 caracteres, sem espaços
+AUTENTIQUE_TOKEN=chave do Autentique (Configurações, API)
+AUTENTIQUE_WEBHOOK_SEGREDO=um texto aleatório longo
+TALLY_SIGNING_SECRET=o "Signing secret" do webhook no Tally
 ```
 
-Depois do deploy, que aplica a migração `0007_asaas.sql` sozinho:
+Gere os textos aleatórios com `openssl rand -hex 32`. O deploy aplica as migrações sozinho.
 
-* **Asaas:** Financeiro, Receber, botão **Sincronizar com o Asaas**. Cliente do Asaas é ligado ao do EchoOS pelo CNPJ; quem não bater aparece embaixo do botão para ligar à mão uma vez. A taxa do Asaas cai na categoria "Taxas de cobrança"; se ela não existir, a taxa não é lançada. Para testar no sandbox, use também `ASAAS_API_URL=https://api-sandbox.asaas.com/v3`.
-* **Autentique:** no contrato do cliente (novo ou editar), botão **Buscar no Autentique** ao lado do link do contrato. O link salvo abre o PDF assinado direto do Autentique, só para quem está logado no EchoOS.
+Depois do deploy, cadastre os avisos em cada serviço (troque o domínio se for outro):
+
+* **Autentique** (Configurações, Webhooks, Adicionar endpoint): URL `https://os.echohub.com.br/api/webhooks/autentique?chave=` seguido do `AUTENTIQUE_WEBHOOK_SEGREDO`; formato JSON; tipo Documento; marque só `document.finished`. Não precisa ligar "Autenticação" (é do plano Pro).
+* **Asaas** (Integrações, Webhooks): URL `https://os.echohub.com.br/api/webhooks/asaas`; Token de autenticação igual ao `ASAAS_WEBHOOK_TOKEN`; eventos de cobrança. Ative a fila.
+* **Tally** (no formulário da ficha, Integrations, Webhooks): URL `https://os.echohub.com.br/api/webhooks/tally`; ligue o signing secret e copie para `TALLY_SIGNING_SECRET`.
+
+O que aparece:
+
+* **Clientes**, no topo (só diretoria): "Contratos assinados para revisar". Cada contrato assinado no Autentique vira um cliente sugerido, preenchido com a ficha do Tally (pelo email de quem assinou). **Revisar** abre o cadastro; **Publicar e cobrar no Asaas** cria o cliente, as rotinas, os contatos e a assinatura no Asaas. Os botões **Buscar no Autentique** (pega o que o webhook perdeu) e **Importar fichas do Tally** (CSV exportado do Tally, para as fichas antigas) ficam ali.
+* **Financeiro, Receber**: botão **Sincronizar com o Asaas**, e os pagamentos chegam sozinhos pelo webhook.
+* No contrato do cliente, **Buscar no Autentique** liga o PDF assinado.
+
+Para testar no sandbox do Asaas, use também `ASAAS_API_URL=https://api-sandbox.asaas.com/v3` com a chave do sandbox.
 
 ## Bom saber
 

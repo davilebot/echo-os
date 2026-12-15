@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState, useTransition, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
-import { createClient, deleteInteraction, searchAutentique, logInteraction, updateInteraction, raiseSignal, renewContract, resolveSignal, updateContract, type ContractInput, type ContractItemInput } from '@/app/(app)/account-actions';
+import { createClient, deleteInteraction, searchAutentique, logInteraction, updateInteraction, raiseSignal, renewContract, resolveSignal, updateContract, type ClientInput, type ContractInput, type ContractItemInput } from '@/app/(app)/account-actions';
 import { cx } from '@/components/cx';
 import { Icon } from '@/components/icons';
 import { useToast } from '@/components/toast';
@@ -165,7 +165,7 @@ function SignedContractField({ defaultValue }: { defaultValue: string }) {
   );
 }
 
-function SectionTitle({ children }: { children: ReactNode }) {
+export function SectionTitle({ children }: { children: ReactNode }) {
   return <h3 className="caps pt-2 sm:col-span-2">{children}</h3>;
 }
 
@@ -216,63 +216,102 @@ function ServiceLines({ services, people, lines, setLines }: { services: Service
   );
 }
 
-export function NewClientButton({ people, segments, meId, services }: { people: Option[]; segments: Option[]; meId: number; services: ServiceOption[] }) {
-  const first = services[0];
-  const [lines, setLines] = useState<Line[]>(first ? [{ key: 1, serviceId: first.id, amount: '', billing: first.billing, ownerId: '' }] : []);
+export function NewClientButton(props: { people: Option[]; segments: Option[]; meId: number; services: ServiceOption[] }) {
   const [open, setOpen] = useState(false);
-  const [pending, start] = useTransition();
   const toast = useToast();
   return (
     <>
       <Button onClick={() => setOpen(true)}>Novo cliente</Button>
       {open ? (
-        <Sheet title="Novo cliente" onClose={() => setOpen(false)}>
-          <form
-            className="grid gap-5 sm:grid-cols-2"
-            onSubmit={onForm((form) =>
-              start(async () => {
-                const r = await createClient({
-                  tradeName: String(form.get('tradeName') ?? ''),
-                  cnpj: String(form.get('cnpj') ?? ''),
-                  city: String(form.get('city') ?? ''),
-                  uf: String(form.get('uf') ?? ''),
-                  segmentId: Number(form.get('segmentId')) || null,
-                  ownerId: Number(form.get('ownerId')),
-                  contract: readContract(form),
-                  items: lines.map((l): ContractItemInput => ({ serviceId: l.serviceId, amountCents: parseMoney(l.amount), billing: l.billing, ownerId: Number(l.ownerId) || null })),
-                });
-                if (r && !r.ok) toast(r.error);
-              })
-            )}
-          >
-            <SectionTitle>Empresa</SectionTitle>
-            <Label text="Nome do cliente" className="sm:col-span-2"><input name="tradeName" required autoFocus className={field} /></Label>
-            <Label text="CNPJ"><input name="cnpj" inputMode="numeric" placeholder="só números" className={field} /></Label>
-            <Label text="Segmento">
-              <select name="segmentId" className={field} defaultValue="">
-                <option value="">Sem segmento</option>
-                {segments.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-              </select>
-            </Label>
-            <Label text="Cidade"><input name="city" className={field} /></Label>
-            <Label text="UF"><input name="uf" maxLength={2} className={field} /></Label>
-            <Label text="Dono da conta" className="sm:col-span-2">
-              <select name="ownerId" className={field} defaultValue={meId}>
-                {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </select>
-            </Label>
-            <SectionTitle>Contrato</SectionTitle>
-            <ServiceLines services={services} people={people} lines={lines} setLines={setLines} />
-            <ContractFields />
-            <p className="text-[12.5px] leading-relaxed text-fg-3 sm:col-span-2">Ao criar, cada serviço já abre o projeto e dispara a rotina de quem cuida. Os serviços mensais viram cobrança prevista no Financeiro, no dia de cobrança.</p>
-            <div className="flex justify-end gap-2 sm:col-span-2">
-              <Button variant="ghost" onClick={() => setOpen(false)}>Cancelar</Button>
-              <Button type="submit" disabled={pending}>{pending ? 'Salvando…' : 'Criar cliente'}</Button>
-            </div>
-          </form>
-        </Sheet>
+        <ClientSheet
+          {...props}
+          title="Novo cliente"
+          submitLabel="Criar cliente"
+          onClose={() => setOpen(false)}
+          onSubmit={async (input) => {
+            const r = await createClient(input);
+            if (r && !r.ok) toast(r.error);
+          }}
+        />
       ) : null}
     </>
+  );
+}
+
+export type ClientInitial = { tradeName: string; cnpj: string; city: string; uf: string; contract: ContractValues };
+export type { ServiceOption };
+
+/**
+ * A folha do cadastro de cliente: a mesma no "Novo cliente" e na publicação
+ * de um cliente sugerido, que chega com os campos preenchidos e uma parte a mais.
+ */
+export function ClientSheet({ people, segments, meId, services, initial, title, submitLabel, note, extra, onClose, onSubmit }: {
+  people: Option[];
+  segments: Option[];
+  meId: number;
+  services: ServiceOption[];
+  initial?: ClientInitial;
+  title: string;
+  submitLabel: string;
+  note?: ReactNode;
+  extra?: (totals: { monthly: number; once: number }) => ReactNode;
+  onClose: () => void;
+  onSubmit: (input: ClientInput, form: FormData) => Promise<void>;
+}) {
+  const first = services[0];
+  const [lines, setLines] = useState<Line[]>(first ? [{ key: 1, serviceId: first.id, amount: '', billing: first.billing, ownerId: '' }] : []);
+  const [pending, start] = useTransition();
+  const sum = (b: Billing) => lines.filter((l) => l.billing === b).reduce((t, l) => t + (parseMoney(l.amount) || 0), 0);
+  return (
+    <Sheet title={title} onClose={onClose}>
+      <form
+        className="grid gap-5 sm:grid-cols-2"
+        onSubmit={onForm((form) =>
+          start(() =>
+            onSubmit(
+              {
+                tradeName: String(form.get('tradeName') ?? ''),
+                cnpj: String(form.get('cnpj') ?? ''),
+                city: String(form.get('city') ?? ''),
+                uf: String(form.get('uf') ?? ''),
+                segmentId: Number(form.get('segmentId')) || null,
+                ownerId: Number(form.get('ownerId')),
+                contract: readContract(form),
+                items: lines.map((l): ContractItemInput => ({ serviceId: l.serviceId, amountCents: parseMoney(l.amount), billing: l.billing, ownerId: Number(l.ownerId) || null })),
+              },
+              form,
+            ),
+          )
+        )}
+      >
+        {note ? <div className="sm:col-span-2">{note}</div> : null}
+        <SectionTitle>Empresa</SectionTitle>
+        <Label text="Nome do cliente" className="sm:col-span-2"><input name="tradeName" required autoFocus defaultValue={initial?.tradeName} className={field} /></Label>
+        <Label text="CNPJ"><input name="cnpj" inputMode="numeric" placeholder="só números" defaultValue={initial?.cnpj} className={field} /></Label>
+        <Label text="Segmento">
+          <select name="segmentId" className={field} defaultValue="">
+            <option value="">Sem segmento</option>
+            {segments.map((sg) => <option key={sg.id} value={sg.id}>{sg.name}</option>)}
+          </select>
+        </Label>
+        <Label text="Cidade"><input name="city" defaultValue={initial?.city} className={field} /></Label>
+        <Label text="UF"><input name="uf" maxLength={2} defaultValue={initial?.uf} className={field} /></Label>
+        <Label text="Dono da conta" className="sm:col-span-2">
+          <select name="ownerId" className={field} defaultValue={meId}>
+            {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </Label>
+        <SectionTitle>Contrato</SectionTitle>
+        <ServiceLines services={services} people={people} lines={lines} setLines={setLines} />
+        <ContractFields value={initial?.contract} />
+        {extra?.({ monthly: sum('mensal'), once: sum('contratacao') })}
+        <p className="text-[12.5px] leading-relaxed text-fg-3 sm:col-span-2">Ao criar, cada serviço já abre o projeto e dispara a rotina de quem cuida. Os serviços mensais viram cobrança prevista no Financeiro, no dia de cobrança.</p>
+        <div className="flex justify-end gap-2 sm:col-span-2">
+          <Button variant="ghost" onClick={onClose}>Cancelar</Button>
+          <Button type="submit" disabled={pending}>{pending ? 'Salvando…' : submitLabel}</Button>
+        </div>
+      </form>
+    </Sheet>
   );
 }
 
