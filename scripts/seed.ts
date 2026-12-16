@@ -76,7 +76,8 @@ async function main() {
     actions.map((action) => ({ roleId, resource, action, scope }) as typeof s.permissions.$inferInsert);
   await db.insert(s.permissions).values([
     ...['conta', 'contrato', 'financeiro', 'conhecimento', 'configuracao', 'tarefa'].flatMap((r) => allow(diretoria.id, r, ['ver', 'criar', 'editar', 'aprovar'], 'tudo')),
-    ...allow(gestor.id, 'conta', ['ver', 'editar'], 'proprio'),
+    ...allow(gestor.id, 'conta', ['ver'], 'subordinados'),
+    ...allow(gestor.id, 'conta', ['editar'], 'proprio'),
     ...allow(gestor.id, 'contrato', ['ver'], 'proprio'),
     ...allow(gestor.id, 'tarefa', ['ver', 'criar', 'editar'], 'proprio'),
     ...allow(gestor.id, 'conhecimento', ['ver', 'criar', 'editar'], 'departamento'),

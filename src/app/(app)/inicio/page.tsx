@@ -6,7 +6,8 @@ import { cx } from '@/components/cx';
 import { Icon, type IconName } from '@/components/icons';
 import { Badge, Card, PageHeader, StageCard } from '@/components/ui';
 import { DueBadge } from '@/components/views/TaskViews';
-import { canSeeMoney } from '@/lib/access';
+import { FilterBar } from '@/components/FilterBar';
+import { canSeeMoney, filterablePeople } from '@/lib/access';
 import { HEALTH_LABEL, listAccounts } from '@/lib/accounts';
 import { addDays, longDate, money, relativeTime, todayISO } from '@/lib/format';
 import { db } from '@/db';
@@ -43,14 +44,24 @@ function Row({ task }: { task: TaskRow }) {
  * Início: a fila do dia, na ordem em que se trabalha (Engagement), e a
  * carteira com a saúde explicada. Diretoria vê a equipe toda.
  */
-export default async function InicioPage() {
+export default async function InicioPage({ searchParams }: { searchParams: Promise<{ pessoa?: string; cliente?: string }> }) {
   const me = await getMe();
-  const team = me.role === 'diretoria';
-  const [tasks, accounts, notes] = await Promise.all([
-    listTasks(me, team ? { open: true } : { assigneeId: me.id, open: true }),
+  const board = me.role === 'diretoria';
+  const { pessoa, cliente } = await searchParams;
+  const [allTasks, allAccounts, notes, crew] = await Promise.all([
+    listTasks(me, { open: true }),
     listAccounts(me),
     db.select().from(notifications).where(eq(notifications.personId, me.id)).orderBy(desc(notifications.createdAt)).limit(5),
+    filterablePeople(me),
   ]);
+  // Sem escolha: a diretoria vê a equipe toda e os demais a própria fila, como antes.
+  const person = crew.find((p) => String(p.id) === pessoa);
+  const ownTeam = !board && pessoa === 'equipe' && crew.length > 1;
+  const who = person ? [person.id] : ownTeam ? crew.map((p) => p.id) : board ? null : [me.id];
+  const account = allAccounts.find((a) => String(a.id) === cliente);
+  const tasks = allTasks.filter((t) => (!who || (t.assigneeId !== null && who.includes(t.assigneeId))) && (!account || t.accountId === account.id));
+  const accounts = allAccounts.filter((a) => (!account || a.id === account.id) && (!person || a.ownerId === person.id));
+  const queueTitle = person ? (person.id === me.id ? 'Sua fila' : `Fila de ${person.name.split(' ')[0]}`) : ownTeam ? 'Fila da sua equipe' : board ? 'Fila da equipe' : 'Sua fila';
   const unread = notes.filter((n) => !n.readAt).length;
   const today = todayISO();
   const week = addDays(today, 7);
@@ -75,7 +86,15 @@ export default async function InicioPage() {
       <PageHeader eyebrow={longDate(today)} title={`${hello}, ${me.name.split(' ')[0]}`} />
       <div className="mx-auto grid w-full max-w-[1180px] gap-8 px-5 pt-4 pb-36 md:px-12 lg:grid-cols-[minmax(0,1fr)_380px]">
         <div className="grid content-start gap-5">
-          <h2 className="caps px-1">{team ? 'Fila da equipe' : 'Sua fila'}</h2>
+          <div className="flex flex-wrap items-center justify-between gap-3 px-1">
+            <h2 className="caps">{queueTitle}</h2>
+            <FilterBar
+              filters={[
+                ...(crew.length > 1 ? [{ name: 'pessoa', label: board ? 'Toda a equipe' : 'Só eu', options: [...(board ? [] : [{ value: 'equipe', label: 'Minha equipe' }]), ...crew.filter((p) => board || p.id !== me.id).map((p) => ({ value: String(p.id), label: p.name }))] }] : []),
+                ...(allAccounts.length > 1 ? [{ name: 'cliente', label: 'Todos os clientes', options: allAccounts.map((a) => ({ value: String(a.id), label: a.name })).sort((a, b) => a.label.localeCompare(b.label)) }] : []),
+              ]}
+            />
+          </div>
           {stages.map((stage, i) => (
             <StageCard key={stage.title} index={i + 1} title={stage.title} count={stage.list.length} current={i === current}>
               {stage.list.length ? stage.list.slice(0, 8).map((t) => <Row key={t.id} task={t} />) : <p className="px-3 py-2.5 text-[13px] text-fg-3">{stage.empty}</p>}

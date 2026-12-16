@@ -511,7 +511,7 @@ export const timeEntries = pgTable('time_entries', {
   minutes: integer('minutes').notNull(),
 });
 
-export type EntityType = 'conta' | 'contrato' | 'tarefa' | 'projeto' | 'pagina' | 'contato' | 'pessoa' | 'interacao' | 'entrega' | 'organizacao' | 'lancamento' | 'recorrencia' | 'lista';
+export type EntityType = 'conta' | 'contrato' | 'tarefa' | 'projeto' | 'pagina' | 'contato' | 'pessoa' | 'interacao' | 'entrega' | 'organizacao' | 'lancamento' | 'recorrencia' | 'lista' | 'papel';
 
 export const comments = pgTable(
   'comments',

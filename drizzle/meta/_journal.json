@@ -29,6 +29,13 @@
       "when": 1796333086461,
       "tag": "0003_entregas_rotinas_e_skills",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796862482652,
+      "tag": "0004_gestor_ve_a_equipe",
+      "breakpoints": true
     }
   ]
 }

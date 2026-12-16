@@ -3,6 +3,7 @@ import Link from 'next/link';
 
 import { ClientsNav } from '@/components/clients/ClientsNav';
 import { cx } from '@/components/cx';
+import { FilterBar } from '@/components/FilterBar';
 import { Badge, EmptyState, PageHeader } from '@/components/ui';
 import { db } from '@/db';
 import { accounts, contractItems, contracts, organizations, people } from '@/db/schema';
@@ -15,16 +16,18 @@ export const metadata = { title: 'Contratos' };
 const STATUS = { ativo: { label: 'Ativo', tone: 'green' }, pausado: { label: 'Pausado', tone: 'amber' }, encerrado: { label: 'Encerrado', tone: 'gray' }, rascunho: { label: 'Rascunho', tone: 'gray' } } as const;
 
 /** Todos os contratos da carteira: vigência, mensalidade, cobrança e renovação. */
-export default async function ContratosPage() {
+export default async function ContratosPage({ searchParams }: { searchParams: Promise<{ responsavel?: string }> }) {
   const me = await getMe();
+  const { responsavel } = await searchParams;
   const ids = await visibleAccountIds(me);
   const today = todayISO();
   const money$ = canSeeMoney(me);
-  const rows = await db
+  const all = await db
     .select({
       id: contracts.id,
       accountId: contracts.accountId,
       client: organizations.tradeName,
+      ownerId: accounts.ownerId,
       owner: people.name,
       status: contracts.status,
       startOn: contracts.startOn,
@@ -40,6 +43,8 @@ export default async function ContratosPage() {
     .innerJoin(people, eq(people.id, accounts.ownerId))
     .where(and(ids === 'all' ? undefined : inArray(contracts.accountId, ids.length ? ids : [0])))
     .orderBy(sql`case ${contracts.status} when 'ativo' then 0 when 'pausado' then 1 else 2 end`, sql`${contracts.endOn} nulls last`, desc(contracts.startOn));
+  const owners = [...new Map(all.map((r) => [r.ownerId, r.owner])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  const rows = all.filter((r) => !responsavel || String(r.ownerId) === responsavel);
   const active = rows.filter((r) => r.status === 'ativo');
 
   return (
@@ -50,8 +55,11 @@ export default async function ContratosPage() {
       />
       <div className="mx-auto grid w-full max-w-[1180px] grid-cols-[minmax(0,1fr)] gap-6 px-5 pt-4 pb-36 md:px-12">
         <ClientsNav current="contratos" />
-        {!rows.length ? (
+        {owners.length > 1 ? <FilterBar filters={[{ name: 'responsavel', label: 'Todos os responsáveis', options: owners.map(([id, name]) => ({ value: String(id), label: name })) }]} /> : null}
+        {!all.length ? (
           <EmptyState icon="contrato" title="Nenhum contrato" description="O contrato nasce junto com o cliente, em Clientes > Novo cliente." />
+        ) : !rows.length ? (
+          <p className="px-1 text-[13px] text-fg-3">Nenhum contrato com esse responsável.</p>
         ) : (
           <div className="overflow-hidden rounded-card bg-surface shadow-surface">
             <ul className="p-2">
