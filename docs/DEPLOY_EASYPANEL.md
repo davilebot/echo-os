@@ -66,6 +66,37 @@ ADMIN_PASSWORD=uma senha provisória com 10 caracteres ou mais
 
 Ligue **Auto Deploy** no serviço do app. A cada merge na `main`, o Easypanel monta de novo e sobe. As mudanças de banco entram sozinhas, sem apagar dados.
 
+## Asaas e Autentique (opcional)
+
+Tudo liga por variáveis em **Environment** do serviço `echoos`. Sem elas, nada muda na tela.
+
+```
+ASAAS_API_KEY=chave do Asaas (Integrações, Chaves de API)
+ASAAS_WEBHOOK_TOKEN=um texto aleatório de 32 a 255 caracteres, sem espaços
+AUTENTIQUE_WEBHOOK_SEGREDO=um texto aleatório longo
+# opcional, a API do Autentique é cobrada por consulta:
+AUTENTIQUE_TOKEN=chave do Autentique (Configurações, API)
+```
+
+O Autentique funciona só com o webhook: o aviso já traz quem assinou e o link do PDF. Sem `AUTENTIQUE_TOKEN`, os botões **Buscar no Autentique** somem.
+
+Gere os textos aleatórios com `openssl rand -hex 32`. O deploy aplica as migrações sozinho.
+
+Depois do deploy, cadastre os avisos em cada serviço (troque o domínio se for outro):
+
+* **Autentique** (Configurações, Webhooks, Adicionar endpoint): URL `https://os.echohub.com.br/api/webhooks/autentique?chave=` seguido do `AUTENTIQUE_WEBHOOK_SEGREDO`; formato JSON; tipo Documento; marque só `document.finished`. Não precisa ligar "Autenticação" (é do plano Pro).
+* **Asaas** (Integrações, Webhooks): URL `https://os.echohub.com.br/api/webhooks/asaas`; Token de autenticação igual ao `ASAAS_WEBHOOK_TOKEN`; eventos de cobrança. Ative a fila.
+
+O que aparece:
+
+* **Clientes**, no topo (só diretoria): "Contratos assinados para revisar". Cada contrato assinado no Autentique vira um cliente sugerido, preenchido com o que o EchoOS lê do PDF (CNPJ, cidade, valor, dia e primeiro vencimento, vigência, contatos). **Revisar** abre o cadastro; **Publicar e cobrar no Asaas** cria o cliente, as rotinas, os contatos e a assinatura no Asaas. O botão **Buscar no Autentique** pega o que o webhook perdeu.
+* **Financeiro, Receber**: botão **Sincronizar com o Asaas**, e os pagamentos chegam sozinhos pelo webhook.
+* No contrato do cliente, **Buscar no Autentique** liga o PDF assinado.
+
+Ao publicar um cliente que já tem assinatura ativa no Asaas, o EchoOS adota essa assinatura em vez de criar outra. Com duas ou mais, não cria nada e avisa.
+
+Para testar no sandbox do Asaas, use também `ASAAS_API_URL=https://api-sandbox.asaas.com/v3` com a chave do sandbox.
+
 ## Bom saber
 
 * O banco começa limpo, só com a configuração da Echo: papéis, times, listas, os serviços com as rotinas e as categorias do financeiro. A base de demonstração (Aurora, Horizonte) é só para testes no computador.

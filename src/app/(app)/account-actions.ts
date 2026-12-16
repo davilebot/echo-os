@@ -5,8 +5,11 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 
 import { db } from '@/db';
-import { accounts, auditLog, contractChanges, contractItems, contracts, healthSignals, interactionParticipants, interactions, organizations, people, projects, services, taxonomyValues, type Billing } from '@/db/schema';
+import { accountContacts, accounts, auditLog, contacts, contractChanges, handoffs, type ContactRole, contractItems, contracts, healthSignals, interactionParticipants, interactions, organizations, people, projects, services, taxonomyValues, type Billing } from '@/db/schema';
 import { canSeeAccount } from '@/lib/access';
+import { ensureBilling, ensureCustomer, type BillingType } from '@/lib/asaas';
+import { searchDocuments, type AutentiqueDoc } from '@/lib/autentique';
+import { prefill, reconcileDocuments } from '@/lib/handoff';
 import { syncContractCharges } from '@/lib/finance';
 import { todayISO } from '@/lib/format';
 import { provisionItem } from '@/lib/routine-engine';
@@ -38,9 +41,26 @@ const contractValues = (c: ContractInput) => ({ startOn: c.startOn, endOn: c.end
 export type ContractItemInput = { serviceId: number; amountCents: number; billing: Billing; ownerId: number | null };
 const BILLINGS: Billing[] = ['mensal', 'contratacao', 'volume', 'sessao'];
 
-export async function createClient(input: { tradeName: string; cnpj: string; city: string; uf: string; segmentId: number | null; ownerId: number; contract: ContractInput; items: ContractItemInput[] }): Promise<Result & { id?: number }> {
+export type ClientInput = { tradeName: string; cnpj: string; city: string; uf: string; segmentId: number | null; ownerId: number; contract: ContractInput; items: ContractItemInput[] };
+
+export async function createClient(input: ClientInput): Promise<Result & { id?: number }> {
   const me = await getMe();
   if (me.role !== 'diretoria') return { ok: false, error: 'Por enquanto só a diretoria cadastra clientes.' };
+  const r = await insertClient(me.id, input);
+  if (!r.ok) return r;
+  revalidatePath('/', 'layout');
+  redirect(`/clientes/${r.accountId}?aba=servicos`);
+}
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * Valida e grava empresa, conta, contrato e serviços, e dispara as rotinas.
+ * `inside` roda na mesma transação (a publicação do cliente sugerido marca a
+ * sugestão junto, para nunca criar o cliente duas vezes). Quem chama confere a
+ * permissão; por isso não é exportada (tudo exportado aqui vira ação pública).
+ */
+async function insertClient(actorId: number, input: ClientInput, inside?: (tx: Tx, ids: { accountId: number; contractId: number }) => Promise<void>): Promise<{ ok: true; accountId: number; contractId: number } | { ok: false; error: string }> {
   const tradeName = input.tradeName.trim();
   if (!tradeName) return { ok: false, error: 'Dê o nome do cliente.' };
   const cnpj = input.cnpj.replace(/\D/g, '') || null;
@@ -67,14 +87,14 @@ export async function createClient(input: { tradeName: string; cnpj: string; cit
     const [org] = await tx.insert(organizations).values({ tradeName, cnpj, city: input.city.trim() || null, uf: input.uf.trim().toUpperCase().slice(0, 2) || null, segmentId: input.segmentId }).returning();
     const [account] = await tx.insert(accounts).values({ organizationId: org.id, ownerId: input.ownerId }).returning();
     const [contract] = await tx.insert(contracts).values({ accountId: account.id, title: `Contrato ${tradeName}`, signedOn: input.contract.startOn, ...contractValues(input.contract) }).returning();
-    await tx.insert(auditLog).values({ entityType: 'contrato', entityId: contract.id, field: 'criado', after: tradeName as never, actorId: me.id });
+    await tx.insert(auditLog).values({ entityType: 'contrato', entityId: contract.id, field: 'criado', after: tradeName as never, actorId });
     const items = await tx.insert(contractItems).values(input.items.map((i) => ({ contractId: contract.id, serviceId: i.serviceId, billing: i.billing, amountCents: i.amountCents, startOn: input.contract.startOn, phase: 'onboarding' as const }))).returning({ id: contractItems.id });
-    return { accountId: account.id, itemIds: items.map((i) => i.id) };
+    await inside?.(tx, { accountId: account.id, contractId: contract.id });
+    return { accountId: account.id, contractId: contract.id, itemIds: items.map((i) => i.id) };
   });
   // Cada serviço do contrato cria o projeto e dispara as rotinas de quem cuida.
-  for (const [n, itemId] of id.itemIds.entries()) await provisionItem(db, itemId, me.id, input.items[n].ownerId ?? input.ownerId);
-  revalidatePath('/', 'layout');
-  redirect(`/clientes/${id.accountId}?aba=servicos`);
+  for (const [n, itemId] of id.itemIds.entries()) await provisionItem(db, itemId, actorId, input.items[n].ownerId ?? input.ownerId);
+  return { ok: true, accountId: id.accountId, contractId: id.contractId };
 }
 
 const atOf = (iso: string) => (iso === todayISO() ? new Date() : new Date(`${iso}T12:00:00-03:00`));
@@ -197,4 +217,126 @@ export async function renewContract(contractId: number, input: { months: number;
   await db.insert(auditLog).values({ entityType: 'contrato', entityId: contractId, field: 'renovado', before: contract.endOn as never, after: endOn as never, actorId: me.id });
   revalidatePath('/', 'layout');
   return { ok: true };
+}
+
+/** Busca contratos no Autentique para ligar ao contrato do cliente. */
+export async function searchAutentique(text: string): Promise<{ ok: true; docs: AutentiqueDoc[] } | { ok: false; error: string }> {
+  await getMe();
+  try {
+    return { ok: true, docs: await searchDocuments(String(text).slice(0, 120)) };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : 'Não foi possível buscar no Autentique.' };
+  }
+}
+
+/* =============================================================================
+   Cliente sugerido (contrato assinado no Autentique)
+   ========================================================================== */
+
+export type BillingChoice = { create: boolean; billingType: BillingType; firstDueOn: string; email: string };
+const BILLING_TYPES: BillingType[] = ['BOLETO', 'PIX', 'CREDIT_CARD', 'UNDEFINED'];
+
+async function board() {
+  const me = await getMe();
+  if (me.role !== 'diretoria') throw new Error('Só a diretoria aprova clientes sugeridos.');
+  return me;
+}
+
+/** Cria no Asaas o cliente e a cobrança do contrato publicado. Falha fica registrada para tentar de novo. */
+async function billInAsaas(handoffId: number): Promise<string | null> {
+  const [h] = await db.select().from(handoffs).where(eq(handoffs.id, handoffId));
+  if (!h?.accountId || !h.contractId || !h.billing) return null;
+  try {
+    const [c] = await db
+      .select({ name: organizations.tradeName, cnpj: organizations.cnpj, endOn: contracts.endOn, title: contracts.title })
+      .from(contracts).innerJoin(accounts, eq(accounts.id, contracts.accountId)).innerJoin(organizations, eq(organizations.id, accounts.organizationId))
+      .where(eq(contracts.id, h.contractId));
+    if (!c.cnpj) throw new Error('O cliente precisa de CNPJ para ser criado no Asaas.');
+    const items = await db.select({ billing: contractItems.billing, amountCents: contractItems.amountCents }).from(contractItems).where(eq(contractItems.contractId, h.contractId));
+    const sum = (b: Billing) => items.filter((i) => i.billing === b).reduce((s, i) => s + i.amountCents, 0);
+    const customerId = await ensureCustomer({ accountId: h.accountId, name: c.name, cnpj: c.cnpj, email: h.billing.email });
+    await ensureBilling({ contractId: h.contractId, customerId, billingType: h.billing.billingType, monthlyCents: sum('mensal'), onceCents: sum('contratacao'), firstDueOn: h.billing.firstDueOn, endOn: c.endOn, description: c.title });
+    await db.update(handoffs).set({ asaasError: null }).where(eq(handoffs.id, handoffId));
+    return null;
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : 'O Asaas não respondeu.';
+    await db.update(handoffs).set({ asaasError: msg.slice(0, 500) }).where(eq(handoffs.id, handoffId));
+    return msg;
+  }
+}
+
+/**
+ * Publica o cliente sugerido: cria cliente, contrato e rotinas como no cadastro
+ * de hoje, liga o PDF e os contatos, e cria a cobrança no Asaas.
+ */
+export async function publishHandoff(handoffId: number, input: ClientInput, billing: BillingChoice): Promise<{ ok: true; accountId: number; asaasError: string | null } | { ok: false; error: string }> {
+  try {
+    const me = await board();
+    if (billing.create && (!BILLING_TYPES.includes(billing.billingType) || !ISO.test(billing.firstDueOn))) return { ok: false, error: 'Escolha a forma de pagamento e o primeiro vencimento.' };
+    if (billing.create && input.cnpj.replace(/\D/g, '').length !== 14) return { ok: false, error: 'Para cobrar no Asaas, o cliente precisa de CNPJ.' };
+    const [h] = await db.select().from(handoffs).where(eq(handoffs.id, handoffId));
+    if (!h || h.status !== 'pendente') return { ok: false, error: 'Esta sugestão já foi publicada ou descartada.' };
+    const email = billing.email.trim().toLowerCase() || null;
+    const internal = new Set((await db.select({ email: people.email }).from(people)).map((p) => p.email.split('@')[1]?.toLowerCase()).filter((d): d is string => Boolean(d)));
+    const facts = prefill(h, internal, null);
+    const r = await insertClient(me.id, input, async (tx, ids) => {
+      const claimed = await tx
+        .update(handoffs)
+        .set({ status: 'publicado', accountId: ids.accountId, contractId: ids.contractId, decidedById: me.id, decidedAt: new Date(), billing: billing.create ? { billingType: billing.billingType, firstDueOn: billing.firstDueOn, email } : null })
+        .where(and(eq(handoffs.id, handoffId), eq(handoffs.status, 'pendente')))
+        .returning({ id: handoffs.id });
+      // Dois cliques ao mesmo tempo: o segundo desfaz o próprio cadastro.
+      if (!claimed.length) throw new Error('Esta sugestão já foi publicada.');
+      await tx.update(contracts).set({ signedOn: h.signedOn }).where(eq(contracts.id, ids.contractId));
+      const newContacts = [
+        ...(facts.client ? [{ name: facts.client.name, email: facts.client.email, phone: null, title: 'Representante legal', roles: ['decisor'] as ContactRole[] }] : []),
+        ...(email || facts.financeName ? [{ name: facts.financeName ?? 'Financeiro', email, phone: facts.financePhone, title: 'Financeiro', roles: ['financeiro'] as ContactRole[] }] : []),
+      ];
+      const [org] = await tx.select({ id: accounts.organizationId }).from(accounts).where(eq(accounts.id, ids.accountId));
+      for (const [n, p] of newContacts.entries()) {
+        const [c] = await tx.insert(contacts).values({ organizationId: org.id, name: p.name, title: p.title, email: p.email, phone: p.phone }).returning({ id: contacts.id });
+        await tx.insert(accountContacts).values({ accountId: ids.accountId, contactId: c.id, roles: p.roles, primary: n === 0 });
+      }
+    });
+    if (!r.ok) return r;
+    const asaasError = billing.create ? await billInAsaas(handoffId) : null;
+    revalidatePath('/', 'layout');
+    return { ok: true, accountId: r.accountId, asaasError };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : 'Não foi possível publicar.' };
+  }
+}
+
+export async function retryHandoffBilling(handoffId: number): Promise<Result> {
+  try {
+    await board();
+    const error = await billInAsaas(handoffId);
+    revalidatePath('/clientes');
+    return error ? { ok: false, error } : { ok: true };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : 'Não foi possível tentar de novo.' };
+  }
+}
+
+export async function discardHandoff(handoffId: number): Promise<Result> {
+  try {
+    const me = await board();
+    await db.update(handoffs).set({ status: 'descartado', decidedById: me.id, decidedAt: new Date() }).where(and(eq(handoffs.id, handoffId), eq(handoffs.status, 'pendente')));
+    revalidatePath('/clientes');
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : 'Não foi possível descartar.' };
+  }
+}
+
+/** Botão "Buscar contratos assinados": a mesma conferência que cobre webhook perdido. */
+export async function reconcileHandoffs(): Promise<{ ok: true; created: number } | { ok: false; error: string }> {
+  try {
+    await board();
+    const created = await reconcileDocuments();
+    revalidatePath('/clientes');
+    return { ok: true, created };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : 'Não foi possível buscar no Autentique.' };
+  }
 }

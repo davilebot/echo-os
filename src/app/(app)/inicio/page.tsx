@@ -25,6 +25,7 @@ function noteHref(type: string, id: number) {
   if (type === 'tarefa') return `/inicio?tarefa=${id}`;
   if (type === 'conta') return `/clientes/${id}`;
   if (type === 'pagina') return `/paginas/${id}`;
+  if (type === 'contrato') return '/clientes#aprovar';
   return '/inicio';
 }
 

@@ -1,4 +1,6 @@
 import { sql } from 'drizzle-orm';
+
+import type { ContractFacts } from '@/lib/contract-pdf';
 import {
   bigint,
   customType,
@@ -218,6 +220,8 @@ export const accounts = pgTable('accounts', {
   ownerId: integer('owner_id').notNull().references(() => people.id),
   originId: integer('origin_id').references(() => taxonomyValues.id),
   soldById: integer('sold_by_id').references(() => people.id),
+  /** Cliente correspondente no Asaas, ligado pelo CNPJ na sincronização. */
+  asaasCustomerId: text('asaas_customer_id').unique(),
   /* Passagem do Comercial, links e estratégia moram na página "Estratégia da conta". Início e kickoff vêm do contrato e da rotina. */
   archivedAt: timestamp('archived_at', { withTimezone: true }),
   createdAt: created(),
@@ -316,8 +320,39 @@ export const contracts = pgTable('contracts', {
   documentUrl: text('document_url'),
   soldById: integer('sold_by_id').references(() => people.id),
   previousId: integer('previous_id'),
+  /** Assinatura criada no Asaas quando o cliente sugerido foi publicado. */
+  asaasSubscriptionId: text('asaas_subscription_id'),
   createdAt: created(),
 });
+
+export type Signer = { name: string; email: string | null; phone: string | null; cpf: string | null; cnpj: string | null; company: string | null };
+
+/**
+ * Cliente sugerido: nasce quando um documento termina de ser assinado no
+ * Autentique e espera a diretoria revisar. Publicar cria o cliente de verdade.
+ */
+export const handoffs = pgTable('handoffs', {
+  id: serial('id').primaryKey(),
+  autentiqueDocumentId: text('autentique_document_id').notNull().unique(),
+  title: text('title').notNull(),
+  signedOn: date('signed_on').notNull(),
+  signers: jsonb('signers').$type<Signer[]>().notNull(),
+  /** O que deu para ler do PDF assinado (CNPJ, valor, vencimento); vazio se o PDF não abriu. */
+  extracted: jsonb('extracted').$type<ContractFacts>(),
+  /** Link do PDF assinado que veio no aviso do Autentique. */
+  signedUrl: text('signed_url'),
+  status: text('status').$type<'pendente' | 'publicado' | 'descartado'>().notNull().default('pendente'),
+  accountId: integer('account_id').references(() => accounts.id),
+  contractId: integer('contract_id').references(() => contracts.id),
+  /** O que foi escolhido para cobrar no Asaas ao publicar; guardado para tentar de novo. */
+  billing: jsonb('billing').$type<{ billingType: 'BOLETO' | 'PIX' | 'CREDIT_CARD' | 'UNDEFINED'; firstDueOn: string; email: string | null }>(),
+  /** Última recusa do Asaas ao criar cliente ou assinatura; vazio quando deu certo. */
+  asaasError: text('asaas_error'),
+  decidedById: integer('decided_by_id').references(() => people.id),
+  decidedAt: timestamp('decided_at', { withTimezone: true }),
+  createdAt: created(),
+});
+
 
 export type ItemPhase = 'onboarding' | 'ongoing' | 'pausado' | 'encerrado';
 
@@ -746,9 +781,9 @@ export const ledgerEntries = pgTable(
     contractItemId: integer('contract_item_id').references(() => contractItems.id),
     supplierId: integer('supplier_id').references(() => organizations.id),
     recurrenceId: integer('recurrence_id').references(() => finRecurrences.id),
-    origin: text('origin').$type<'manual' | 'contrato' | 'recorrencia' | 'importacao'>().notNull().default('manual'),
+    origin: text('origin').$type<'manual' | 'contrato' | 'recorrencia' | 'importacao' | 'asaas'>().notNull().default('manual'),
     note: text('note'),
-    /** Identificador no Asaas ou em outro sistema, para a integração futura. */
+    /** Id da cobrança no Asaas (a taxa leva o sufixo ":taxa"). */
     externalId: text('external_id'),
     canceledAt: timestamp('canceled_at', { withTimezone: true }),
     cancelReason: text('cancel_reason'),
@@ -761,6 +796,7 @@ export const ledgerEntries = pgTable(
     index('ledger_accrual').on(t.accrualMonth),
     uniqueIndex('ledger_item_month').on(t.contractItemId, t.accrualMonth).where(sql`${t.origin} = 'contrato'`),
     uniqueIndex('ledger_recurrence_month').on(t.recurrenceId, t.accrualMonth).where(sql`${t.origin} = 'recorrencia'`),
+    uniqueIndex('ledger_asaas').on(t.externalId).where(sql`${t.origin} = 'asaas'`),
   ],
 );
 
@@ -904,7 +940,7 @@ export const auditLog = pgTable(
 export const notifications = pgTable('notifications', {
   id: serial('id').primaryKey(),
   personId: integer('person_id').notNull().references(() => people.id),
-  event: text('event').$type<'mencao' | 'atribuicao' | 'bloqueio_resolvido' | 'prazo' | 'comentario'>().notNull(),
+  event: text('event').$type<'mencao' | 'atribuicao' | 'bloqueio_resolvido' | 'prazo' | 'comentario' | 'contrato_assinado'>().notNull(),
   entityType: text('entity_type').$type<EntityType>().notNull(),
   entityId: integer('entity_id').notNull(),
   title: text('title').notNull(),
