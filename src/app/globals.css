@@ -299,6 +299,28 @@ body {
   outline: none;
 }
 
+/* Seta própria em todo select: a nativa fica colada na borda (no Safari, quase encostada).
+   Fora de camada de propósito, para valer sobre o px-* de cada campo. `appearance-none` na
+   tag marca os selects sem seta (células de tabela que só mostram o valor). */
+select:not([multiple], [size], .appearance-none) {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: var(--select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 14px;
+  padding-right: 36px;
+  text-overflow: ellipsis;
+}
+/* Foco de teclado para os selects que não desenham anel próprio (em camada: o ring-* de cada campo vence). */
+@layer base {
+  select:focus-visible { box-shadow: 0 0 0 2px var(--color-brand-600); }
+}
+/* A seta segue o --text-3 de cada tema (SVG em data URI não lê variável). */
+:root { --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%236b7480' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E"); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) { --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2398a0aa' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E"); } }
+:root[data-theme='dark'] { --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2398a0aa' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E"); }
+
 @keyframes fade-in {
   from { opacity: 0; }
 }

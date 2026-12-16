@@ -22,7 +22,7 @@ export function AccountsCard({ balances }: { balances: Balance[] }) {
     <section className="rounded-card bg-surface shadow-surface">
       <header className="flex items-center justify-between px-6 pt-5 pb-2">
         <h2 className="text-[12.5px] text-fg-3">Contas</h2>
-        <Button variant="ghost" size="sm" onClick={() => setOpen(true)}>
+        <Button variant="ghost" size="sm" className="-mr-3" onClick={() => setOpen(true)}>
           Transferir
         </Button>
       </header>
