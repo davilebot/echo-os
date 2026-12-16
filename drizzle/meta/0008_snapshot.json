@@ -1,6 +1,6 @@
 {
-  "id": "27cc9537-70a7-4b66-a768-19ba915640b0",
-  "prevId": "becdc2d9-0d66-4313-a073-5f9e6a3891c9",
+  "id": "fb32d3ba-133f-42fc-abb0-c5dccd483459",
+  "prevId": "5051c84d-9b1b-4ba0-9df4-de56dddec529",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -196,12 +196,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "asaas_customer_id": {
-          "name": "asaas_customer_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "archived_at": {
           "name": "archived_at",
           "type": "timestamp with time zone",
@@ -278,13 +272,6 @@
           "nullsNotDistinct": false,
           "columns": [
             "organization_id"
-          ]
-        },
-        "accounts_asaas_customer_id_unique": {
-          "name": "accounts_asaas_customer_id_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "asaas_customer_id"
           ]
         }
       },
@@ -1079,12 +1066,6 @@
         "previous_id": {
           "name": "previous_id",
           "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "asaas_subscription_id": {
-          "name": "asaas_subscription_id",
-          "type": "text",
           "primaryKey": false,
           "notNull": false
         },
@@ -2314,153 +2295,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.handoffs": {
-      "name": "handoffs",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "serial",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "autentique_document_id": {
-          "name": "autentique_document_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "title": {
-          "name": "title",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "signed_on": {
-          "name": "signed_on",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "signers": {
-          "name": "signers",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "extracted": {
-          "name": "extracted",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'pendente'"
-        },
-        "account_id": {
-          "name": "account_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "contract_id": {
-          "name": "contract_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "billing": {
-          "name": "billing",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "asaas_error": {
-          "name": "asaas_error",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "decided_by_id": {
-          "name": "decided_by_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "decided_at": {
-          "name": "decided_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "handoffs_account_id_accounts_id_fk": {
-          "name": "handoffs_account_id_accounts_id_fk",
-          "tableFrom": "handoffs",
-          "tableTo": "accounts",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "handoffs_contract_id_contracts_id_fk": {
-          "name": "handoffs_contract_id_contracts_id_fk",
-          "tableFrom": "handoffs",
-          "tableTo": "contracts",
-          "columnsFrom": [
-            "contract_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "handoffs_decided_by_id_people_id_fk": {
-          "name": "handoffs_decided_by_id_people_id_fk",
-          "tableFrom": "handoffs",
-          "tableTo": "people",
-          "columnsFrom": [
-            "decided_by_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "handoffs_autentique_document_id_unique": {
-          "name": "handoffs_autentique_document_id_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "autentique_document_id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.health_signals": {
       "name": "health_signals",
       "schema": "",
@@ -3254,22 +3088,6 @@
           ],
           "isUnique": true,
           "where": "\"ledger_entries\".\"origin\" = 'recorrencia'",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "ledger_asaas": {
-          "name": "ledger_asaas",
-          "columns": [
-            {
-              "expression": "external_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"ledger_entries\".\"origin\" = 'asaas'",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -6045,6 +5863,18 @@
         "jump_to_step_id": {
           "name": "jump_to_step_id",
           "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "wait_for_step_id": {
+          "name": "wait_for_step_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "icp_role": {
+          "name": "icp_role",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         },

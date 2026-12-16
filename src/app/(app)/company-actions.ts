@@ -5,7 +5,7 @@ import { revalidatePath } from 'next/cache';
 
 import { db } from '@/db';
 import { accountContacts, accounts, auditLog, contacts, organizations, people, recordValues, taxonomies, taxonomyValues, type ContactRole } from '@/db/schema';
-import { canSeeAccount } from '@/lib/access';
+import { canEditAccount } from '@/lib/access';
 import { findValue } from '@/lib/lists';
 import { getMe } from '@/lib/session';
 
@@ -53,7 +53,7 @@ async function saveCustom(entity: 'empresa' | 'contato', entityId: number, custo
 
 async function accountOrg(accountId: number) {
   const me = await getMe();
-  if (!(await canSeeAccount(me, accountId))) return { me, org: null };
+  if (!(await canEditAccount(me, accountId))) return { me, org: null };
   const [row] = await db.select({ org: organizations }).from(accounts).innerJoin(organizations, eq(organizations.id, accounts.organizationId)).where(eq(accounts.id, accountId));
   return { me, org: row?.org ?? null };
 }

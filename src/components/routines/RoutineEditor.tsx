@@ -30,7 +30,7 @@ type Mode = 'canvas' | 'lista';
  * ciclos como setas); a lista fica de alternativa para telas estreitas. Os dois
  * salvam sozinhos a cada mudança.
  */
-export function RoutineEditor({ routine, steps, types, people }: { routine: { id: number; name: string; audience: 'responsavel' | 'gestor' }; steps: EditorStep[]; types: Option[]; people: Option[] }) {
+export function RoutineEditor({ routine, steps, types, people, others = [] }: { routine: { id: number; name: string; audience: 'responsavel' | 'gestor' }; steps: EditorStep[]; types: Option[]; people: Option[]; others?: Option[] }) {
   const router = useRouter();
   const toast = useToast();
   const [pending, start] = useTransition();
@@ -79,15 +79,15 @@ export function RoutineEditor({ routine, steps, types, people }: { routine: { id
         </p>
       ) : null}
       {mode === 'canvas' ? (
-        <RoutineCanvas routineId={routine.id} steps={steps} types={types} people={people} who={who} run={run} />
+        <RoutineCanvas routineId={routine.id} steps={steps} types={types} people={people} who={who} run={run} others={others} />
       ) : (
-        <RoutineList routine={routine} steps={steps} types={types} people={people} who={who} run={run} />
+        <RoutineList routine={routine} steps={steps} types={types} people={people} who={who} run={run} others={others} />
       )}
     </div>
   );
 }
 
-function RoutineList({ routine, steps, types, people, who, run }: { routine: { id: number }; steps: EditorStep[]; types: Option[]; people: Option[]; who: string; run: Run }) {
+function RoutineList({ routine, steps, types, people, who, run, others }: { routine: { id: number }; steps: EditorStep[]; types: Option[]; people: Option[]; who: string; run: Run; others: Option[] }) {
   const [openId, setOpenId] = useState<number | null>(null);
   const stepName = (id: number | null) => {
     const i = steps.findIndex((st) => st.id === id);
@@ -117,7 +117,7 @@ function RoutineList({ routine, steps, types, people, who, run }: { routine: { i
             <div key={st.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)]">
               {cycle && i === 0 && cycle.start > 0 ? <p className="caps mt-6 text-center">Uma vez, no começo</p> : null}
               {cycle && i === cycle.start ? <p className="caps mt-6 text-center !text-blue">Ciclo, repete {cycle.label}</p> : null}
-              <Connector>{st.kind === 'repetir' ? null : st.parallel ? `em paralelo, ${days(st.delayDays)} depois do mesmo ponto` : st.delayDays === 0 ? `no mesmo dia ${prev}` : `${days(st.delayDays)} depois ${prev}`}</Connector>
+              <Connector>{st.kind === 'repetir' ? null : st.waitForStepId ? `espera outra rotina, ${days(st.delayDays)} depois` : st.parallel ? `em paralelo, ${days(st.delayDays)} depois do mesmo ponto` : st.delayDays === 0 ? `no mesmo dia ${prev}` : `${days(st.delayDays)} depois ${prev}`}</Connector>
               <section className={cx('rounded-card bg-surface shadow-surface', open && 'ring-2 ring-accent-mark', st.kind === 'decisao' && 'border-l-4 border-lilac', st.kind === 'repetir' && 'border-l-4 border-blue-mark')}>
                 <div className="flex items-center gap-3 px-4 py-3">
                   <span className={cx('grid size-7 shrink-0 place-items-center text-[12px] font-semibold', st.kind === 'decisao' ? 'rotate-45 rounded-[6px] bg-lilac-soft text-lilac' : 'rounded-full bg-fill text-fg-2')}>
@@ -148,7 +148,7 @@ function RoutineList({ routine, steps, types, people, who, run }: { routine: { i
 
                 {open ? (
                   <div className="border-t border-line-soft px-5 py-5">
-                    <StepForm st={st} index={i} steps={steps} types={types} people={people} who={who} run={run} />
+                    <StepForm st={st} index={i} steps={steps} types={types} people={people} who={who} run={run} others={others} />
                   </div>
                 ) : null}
               </section>

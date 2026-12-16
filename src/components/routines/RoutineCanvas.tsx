@@ -25,7 +25,7 @@ type Arc = { from: number; to: number; side: 'baixo' | 'cima'; label: string; de
  * pula) por baixo; o "repetir" fecha o ciclo por cima. Clicar num passo abre a
  * edição ao lado. Arrasta o fundo para andar; os botões dão zoom.
  */
-export function RoutineCanvas({ routineId, steps, types, people, who, run }: { routineId: number; steps: EditorStep[]; types: Option[]; people: Option[]; who: string; run: Run }) {
+export function RoutineCanvas({ routineId, steps, types, people, who, run, others = [] }: { routineId: number; steps: EditorStep[]; types: Option[]; people: Option[]; who: string; run: Run; others?: Option[] }) {
   const [selected, setSelected] = useState<number | null>(null);
   const [zoom, setZoom] = useState(1);
   const scroller = useRef<HTMLDivElement>(null);
@@ -222,7 +222,7 @@ export function RoutineCanvas({ routineId, steps, types, people, who, run }: { r
                     </span>
                     <span className="mt-2 line-clamp-2 text-[14px] leading-snug font-medium">{st.kind === 'repetir' ? `Volta ao passo ${index(st.jumpToStepId) + 1 || 1}` : st.title}</span>
                     <span className="mt-auto truncate text-[12px] text-fg-3">
-                      {st.kind === 'repetir' ? repeatLabel(st) : [p ? `Dia ${p.offset}` : null, st.parallel ? 'em paralelo' : null, st.kind === 'passo' ? type : null, person, st.checklist.length ? `${st.checklist.length} no checklist` : null].filter(Boolean).join(' · ')}
+                      {st.kind === 'repetir' ? repeatLabel(st) : [st.waitForStepId ? 'espera outra rotina' : p ? `Dia ${p.offset}` : null, st.parallel ? 'em paralelo' : null, st.kind === 'passo' ? type : null, person, st.checklist.length ? `${st.checklist.length} no checklist` : null].filter(Boolean).join(' · ')}
                     </span>
                   </button>
                 );
@@ -264,7 +264,7 @@ export function RoutineCanvas({ routineId, steps, types, people, who, run }: { r
                 </button>
               </span>
             </div>
-            <StepForm st={sel} index={selIndex} steps={steps} types={types} people={people} who={who} run={run} />
+            <StepForm st={sel} index={selIndex} steps={steps} types={types} people={people} who={who} run={run} others={others} />
           </section>
         ) : null}
 

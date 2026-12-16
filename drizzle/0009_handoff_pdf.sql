@@ -1,1 +1,0 @@
-ALTER TABLE "handoffs" ADD COLUMN "signed_url" text;

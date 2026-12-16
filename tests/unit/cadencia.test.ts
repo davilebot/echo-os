@@ -73,9 +73,13 @@ describe('cadência do próximo ciclo', () => {
     expect((await tasksOf(accountId)).filter((t) => t.title === 'Entregar a lista do ciclo · ciclo 2').length).toBe(1);
   });
 
-  it('mês seguinte no mesmo dia respeita mês curto', () => {
+  it('mês seguinte no mesmo dia respeita mês curto', async () => {
     expect(nextMonthSameDay('2026-01-31')).toBe('2026-02-28');
     expect(nextMonthSameDay('2026-12-10')).toBe('2027-01-10');
+    // Conta sempre do primeiro ciclo: 8 meses depois de 15/05 é 15/01, sem escorregar.
+    const { monthsLater } = await import('@/lib/routine-engine');
+    expect(monthsLater('2027-05-15', 8)).toBe('2028-01-15');
+    expect(monthsLater('2027-01-31', 1)).toBe('2027-02-28');
   });
 });
 
@@ -107,5 +111,16 @@ describe('passo em paralelo', () => {
     expect(await completeTask(ask.id)).toEqual({ ok: true });
     // A decisão seguinte passa a contar da pergunta, não do material.
     expect((await tasksOf(accountId)).find((t) => t.title === 'Vai ter nova sessão?')!.dueOn).toBe(plus(3));
+  });
+});
+
+describe('dia útil', () => {
+  it('pula feriados móveis: Carnaval, Sexta-feira Santa e Corpus Christi', async () => {
+    const { easter } = await import('@/lib/format');
+    expect(easter(2026)).toBe('2026-04-05');
+    expect(easter(2027)).toBe('2027-03-28');
+    expect(workday('2027-02-08')).toBe('2027-02-10'); // segunda e terça de Carnaval
+    expect(workday('2026-04-03')).toBe('2026-04-06'); // Sexta-feira Santa, depois o fim de semana
+    expect(workday('2026-06-04')).toBe('2026-06-05'); // Corpus Christi
   });
 });

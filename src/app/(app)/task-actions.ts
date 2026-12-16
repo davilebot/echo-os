@@ -12,6 +12,7 @@ import {
   notifications,
   pages,
   people,
+  projectTemplates,
   projects,
   statuses,
   taskBlocks,
@@ -101,11 +102,15 @@ export async function moveTask(taskId: number, statusId: number, beforeTaskId: n
 async function completionBlocker(taskId: number): Promise<string | null> {
   const [decision] = await db.select({ kind: templateSteps.kind, answer: tasks.answer }).from(tasks).innerJoin(templateSteps, eq(templateSteps.id, tasks.templateStepId)).where(eq(tasks.id, taskId));
   if (decision?.kind === 'decisao' && !decision.answer) return 'Esta é uma decisão da rotina. Abra a tarefa e responda sim ou não.';
+  return (await checklistOrBlock(taskId)) ?? deliveryBlocker(taskId);
+}
+
+async function checklistOrBlock(taskId: number): Promise<string | null> {
   const [open] = await db.select({ n: sql<number>`count(*)::int` }).from(checklistItems).where(and(eq(checklistItems.taskId, taskId), eq(checklistItems.required, true), isNull(checklistItems.doneAt)));
   if (open.n) return open.n === 1 ? 'Falta um item obrigatório do checklist.' : `Faltam ${open.n} itens obrigatórios do checklist.`;
   const [block] = await db.select({ id: taskBlocks.id }).from(taskBlocks).where(and(eq(taskBlocks.taskId, taskId), isNull(taskBlocks.resolvedAt)));
   if (block) return 'A tarefa está bloqueada. Resolva o bloqueio antes de concluir.';
-  return deliveryBlocker(taskId);
+  return null;
 }
 
 /**
@@ -182,7 +187,7 @@ async function shiftSuccessors(me: Me, taskId: number, delta: number) {
       seen.add(t.id);
       queue.push(t.id);
       if (!t.dueOn) continue;
-      const dueOn = addDays(t.dueOn, delta);
+      const dueOn = workday(addDays(t.dueOn, delta));
       await db.update(tasks).set({ dueOn, ...(t.startOn ? { startOn: addDays(t.startOn, delta) } : {}), revision: sql`${tasks.revision} + 1` }).where(eq(tasks.id, t.id));
       await audit(me, 'tarefa', t.id, 'dueOn', t.dueOn, dueOn);
     }
@@ -191,17 +196,26 @@ async function shiftSuccessors(me: Me, taskId: number, delta: number) {
   // conferiria depois deste passo anda junto, senão ele cobra um kickoff que nem aconteceu.
   const [moved] = await db.select({ projectId: tasks.projectId, stepId: tasks.templateStepId, dueOn: tasks.dueOn }).from(tasks).where(eq(tasks.id, taskId));
   const oldDue = moved?.dueOn ? addDays(moved.dueOn, -delta) : null;
+  // Só nesse sentido: adiar o gestor não mexe no responsável. Passo que espera outra rotina já conta da hora certa.
   if (moved?.stepId && oldDue) {
     const others = await db
       .select({ id: tasks.id, dueOn: tasks.dueOn, startOn: tasks.startOn })
       .from(tasks)
       .innerJoin(statuses, eq(statuses.id, tasks.statusId))
       .innerJoin(templateSteps, eq(templateSteps.id, tasks.templateStepId))
-      .where(and(eq(tasks.projectId, moved.projectId), sql`${statuses.category} not in ('concluido', 'cancelado')`, sql`${tasks.dueOn} >= ${oldDue}`, sql`${templateSteps.templateId} <> (select template_id from template_steps where id = ${moved.stepId})`));
+      .innerJoin(projectTemplates, eq(projectTemplates.id, templateSteps.templateId))
+      .where(and(
+        eq(tasks.projectId, moved.projectId),
+        sql`${statuses.category} not in ('concluido', 'cancelado')`,
+        sql`${tasks.dueOn} >= ${oldDue}`,
+        eq(projectTemplates.audience, 'gestor'),
+        isNull(templateSteps.waitForStepId),
+        sql`(select r.audience from template_steps x join project_templates r on r.id = x.template_id where x.id = ${moved.stepId}) = 'responsavel'`,
+      ));
     for (const t of others) {
       if (seen.has(t.id) || !t.dueOn) continue;
       seen.add(t.id);
-      const dueOn = addDays(t.dueOn, delta);
+      const dueOn = workday(addDays(t.dueOn, delta));
       await db.update(tasks).set({ dueOn, ...(t.startOn ? { startOn: addDays(t.startOn, delta) } : {}), revision: sql`${tasks.revision} + 1` }).where(eq(tasks.id, t.id));
       await audit(me, 'tarefa', t.id, 'dueOn', t.dueOn, dueOn);
     }
@@ -221,6 +235,9 @@ export async function saveTaskDescription(taskId: number, doc: Doc): Promise<Res
 export async function answerDecision(taskId: number, answer: 'sim' | 'nao'): Promise<Result> {
   const me = await getMe();
   const task = await guard(me, taskId);
+  // Responder conclui a decisão: o que impediria concluir impede responder, para não ficar respondida e aberta.
+  const blocker = await checklistOrBlock(taskId);
+  if (blocker) return { ok: false, error: blocker };
   // Só quem grava a resposta primeiro segue; a segunda chamada simultânea para aqui.
   const won = task.answer ? [] : await db.update(tasks).set({ answer }).where(and(eq(tasks.id, taskId), isNull(tasks.answer))).returning({ id: tasks.id });
   if (!won.length) return { ok: false, error: 'Esta decisão já foi respondida.' };

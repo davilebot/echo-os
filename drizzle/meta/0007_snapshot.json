@@ -1,5 +1,5 @@
 {
-  "id": "becdc2d9-0d66-4313-a073-5f9e6a3891c9",
+  "id": "5051c84d-9b1b-4ba0-9df4-de56dddec529",
   "prevId": "117b896a-2e26-4f99-b683-4483ac9cf551",
   "version": "7",
   "dialect": "postgresql",
@@ -196,12 +196,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "asaas_customer_id": {
-          "name": "asaas_customer_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "archived_at": {
           "name": "archived_at",
           "type": "timestamp with time zone",
@@ -278,13 +272,6 @@
           "nullsNotDistinct": false,
           "columns": [
             "organization_id"
-          ]
-        },
-        "accounts_asaas_customer_id_unique": {
-          "name": "accounts_asaas_customer_id_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "asaas_customer_id"
           ]
         }
       },
@@ -3104,22 +3091,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "ledger_asaas": {
-          "name": "ledger_asaas",
-          "columns": [
-            {
-              "expression": "external_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"ledger_entries\".\"origin\" = 'asaas'",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -5891,6 +5862,12 @@
         },
         "jump_to_step_id": {
           "name": "jump_to_step_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "wait_for_step_id": {
+          "name": "wait_for_step_id",
           "type": "integer",
           "primaryKey": false,
           "notNull": false

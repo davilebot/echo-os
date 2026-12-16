@@ -32,9 +32,9 @@ export function IcpActions({ accountId, hasCurrent, draft, contacts, suggestions
   const [pending, start] = useTransition();
   const toast = useToast();
   const router = useRouter();
-  const done = (r: { ok: boolean; error?: string }, msg: string, next: typeof open = null) => {
+  const done = (r: { ok: boolean; error?: string; warning?: string }, msg: string, next: typeof open = null) => {
     if (!r.ok) return toast(r.error ?? 'Não deu certo.');
-    toast(msg);
+    toast(r.warning ?? msg);
     setOpen(next);
     router.refresh();
   };
