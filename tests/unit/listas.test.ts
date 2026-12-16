@@ -44,12 +44,24 @@ describe('listas estruturadas', () => {
 
   it('valor dentro de outro não forma ciclo, e campo de lista só aceita valor daquela lista', async () => {
     await actAs(DAVI);
+    const industria = await valueId('segmento', 'Indústria');
+    const saude = await valueId('segmento', 'Saúde');
+    expect(await updateListValue(saude, { description: '', aliases: [], parentId: industria, attrs: {} })).toEqual({ ok: true });
+    expect((await updateListValue(industria, { description: '', aliases: [], parentId: saude, attrs: {} })).ok).toBe(false);
     const sul = await valueId('regiao', 'Sul');
-    const pr = await valueId('regiao', 'PR');
-    expect((await updateListValue(sul, { description: '', aliases: [], parentId: pr, attrs: {} })).ok).toBe(false);
     const ceo = await valueId('cargo', 'CEO');
     expect((await updateListValue(ceo, { description: 'Quem manda', aliases: ['Presidente'], parentId: null, attrs: { area: sul } })).ok).toBe(false);
     expect(await updateListValue(ceo, { description: 'Quem manda', aliases: ['Presidente'], parentId: null, attrs: { area: await valueId('area', 'Diretoria') } })).toEqual({ ok: true });
+  });
+
+  it('estado e região são listas separadas: cada UF aponta para a sua região', async () => {
+    const [pr] = await db.select().from(s.taxonomyValues).where(and(eq(s.taxonomyValues.taxonomy, 'estado'), eq(s.taxonomyValues.label, 'PR')));
+    expect(pr.attrs.regiao).toBe(await valueId('regiao', 'Sul'));
+    expect(await valueId('regiao', 'PR')).toBeUndefined();
+    expect((await db.select().from(s.taxonomyValues).where(eq(s.taxonomyValues.taxonomy, 'estado'))).length).toBe(27);
+    await actAs(LUIZ);
+    const horizonte = await accountIdByName('Horizonte Estúdio');
+    expect((await updateCompany(horizonte, { ...blankCompany, tradeName: 'Horizonte Estúdio', uf: 'XX' })).ok).toBe(false);
   });
 
   it('lista criada vira campo da empresa e não sai de lá enquanto alguém usa', async () => {

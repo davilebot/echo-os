@@ -5,9 +5,9 @@ import { and, asc, desc, eq, inArray, isNotNull, lte, ne } from 'drizzle-orm';
 import { db } from '@/db';
 import { icpCriteria, icpExamples, icpVersions, organizations, taxonomyValues } from '@/db/schema';
 
-export type Dimension = 'segmento' | 'regiao' | 'porte' | 'cargo' | 'area' | 'senioridade';
+export type Dimension = 'segmento' | 'estado' | 'regiao' | 'porte' | 'cargo' | 'area' | 'senioridade';
 export type Operator = 'incluir' | 'excluir' | 'obrigatorio';
-export const DIMENSIONS: Dimension[] = ['segmento', 'regiao', 'porte', 'cargo', 'area', 'senioridade'];
+export const DIMENSIONS: Dimension[] = ['segmento', 'estado', 'regiao', 'porte', 'cargo', 'area', 'senioridade'];
 export const OPERATORS: Operator[] = ['incluir', 'excluir', 'obrigatorio'];
 
 export type Criterion = { dimension: Dimension; operator: Operator; value: string };

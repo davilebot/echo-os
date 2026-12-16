@@ -11,9 +11,9 @@ import { Button } from '@/components/ui';
 import { todayISO } from '@/lib/format';
 import { onForm } from '@/components/form-submit';
 
-type Dimension = 'segmento' | 'regiao' | 'porte' | 'cargo' | 'area' | 'senioridade';
+type Dimension = 'segmento' | 'estado' | 'regiao' | 'porte' | 'cargo' | 'area' | 'senioridade';
 type Operator = 'incluir' | 'excluir' | 'obrigatorio';
-const DIMS: Array<[Dimension, string]> = [['segmento', 'Segmento'], ['regiao', 'Região'], ['porte', 'Porte'], ['cargo', 'Cargo'], ['area', 'Área'], ['senioridade', 'Senioridade']];
+const DIMS: Array<[Dimension, string]> = [['segmento', 'Segmento'], ['estado', 'Estado'], ['regiao', 'Região'], ['porte', 'Porte'], ['cargo', 'Cargo'], ['area', 'Área'], ['senioridade', 'Senioridade']];
 const OPS: Array<[Operator, string]> = [['incluir', 'Buscar'], ['excluir', 'Excluir'], ['obrigatorio', 'Obrigatório']];
 
 export type IcpDraftView = {

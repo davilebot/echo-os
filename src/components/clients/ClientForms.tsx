@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 
 import { createClient, deleteInteraction, searchAutentique, logInteraction, updateInteraction, raiseSignal, renewContract, resolveSignal, updateContract, type ClientInput, type ContractInput, type ContractItemInput } from '@/app/(app)/account-actions';
 import { cx } from '@/components/cx';
+import { UFS } from '@/lib/estados';
 import { Icon } from '@/components/icons';
 import { useToast } from '@/components/toast';
 import { Button } from '@/components/ui';
@@ -297,7 +298,7 @@ export function ClientSheet({ people, segments, meId, services, initial, title, 
           </select>
         </Label>
         <Label text="Cidade"><input name="city" defaultValue={initial?.city} className={field} /></Label>
-        <Label text="UF"><input name="uf" maxLength={2} defaultValue={initial?.uf} className={field} /></Label>
+        <Label text="Estado"><select name="uf" defaultValue={initial?.uf?.toUpperCase() ?? ''} className={field}><option value="">Sem estado</option>{UFS.map(([uf, name]) => <option key={uf} value={uf}>{uf} · {name}</option>)}</select></Label>
         <Label text="Dono da conta" className="sm:col-span-2">
           <select name="ownerId" className={field} defaultValue={meId}>
             {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}

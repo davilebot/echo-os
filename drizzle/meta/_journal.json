@@ -78,6 +78,13 @@
       "when": 1797453804822,
       "tag": "0010_asaas_e_handoff",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797464662216,
+      "tag": "0011_estado_separado_da_regiao",
+      "breakpoints": true
     }
   ]
 }

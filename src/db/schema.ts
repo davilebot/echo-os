@@ -106,6 +106,7 @@ export const grants = pgTable('grants', {
 export type TaxonomyKey =
   | 'segmento'
   | 'regiao'
+  | 'estado'
   | 'porte'
   | 'cargo'
   | 'area'
@@ -634,7 +635,7 @@ export const icpVersions = pgTable('icp_versions', {
 export const icpCriteria = pgTable('icp_criteria', {
   id: serial('id').primaryKey(),
   versionId: integer('version_id').notNull().references(() => icpVersions.id, { onDelete: 'cascade' }),
-  dimension: text('dimension').$type<'segmento' | 'regiao' | 'porte' | 'cargo' | 'area' | 'senioridade'>().notNull(),
+  dimension: text('dimension').$type<'segmento' | 'estado' | 'regiao' | 'porte' | 'cargo' | 'area' | 'senioridade'>().notNull(),
   operator: text('operator').$type<'incluir' | 'excluir' | 'obrigatorio'>().notNull(),
   valueId: integer('value_id').notNull().references(() => taxonomyValues.id),
 });

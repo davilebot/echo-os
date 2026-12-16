@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 
 import { db } from '@/db';
+import { UFS } from '@/lib/estados';
 import { accountContacts, accounts, auditLog, contacts, contractChanges, handoffs, type ContactRole, contractItems, contracts, healthSignals, interactionParticipants, interactions, organizations, people, projects, services, taxonomyValues, type Billing } from '@/db/schema';
 import { canSeeAccount } from '@/lib/access';
 import { ensureBilling, ensureCustomer, type BillingType } from '@/lib/asaas';
@@ -83,8 +84,10 @@ async function insertClient(actorId: number, input: ClientInput, inside?: (tx: T
     if (dup) return { ok: false, error: dup.id ? 'Já existe um cliente com esse CNPJ.' : 'Essa empresa já existe na base (veio de uma entrega). Fale com o suporte para virar cliente.' };
   }
 
+  const uf = input.uf.trim().toUpperCase() || null;
+  if (uf && !UFS.some(([code]) => code === uf)) return { ok: false, error: 'Escolha o estado da lista.' };
   const id = await db.transaction(async (tx) => {
-    const [org] = await tx.insert(organizations).values({ tradeName, cnpj, city: input.city.trim() || null, uf: input.uf.trim().toUpperCase().slice(0, 2) || null, segmentId: input.segmentId }).returning();
+    const [org] = await tx.insert(organizations).values({ tradeName, cnpj, city: input.city.trim() || null, uf, segmentId: input.segmentId }).returning();
     const [account] = await tx.insert(accounts).values({ organizationId: org.id, ownerId: input.ownerId }).returning();
     const [contract] = await tx.insert(contracts).values({ accountId: account.id, title: `Contrato ${tradeName}`, signedOn: input.contract.startOn, ...contractValues(input.contract) }).returning();
     await tx.insert(auditLog).values({ entityType: 'contrato', entityId: contract.id, field: 'criado', after: tradeName as never, actorId });

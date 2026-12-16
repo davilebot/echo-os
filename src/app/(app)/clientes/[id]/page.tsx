@@ -43,7 +43,7 @@ type Tab = (typeof TABS)[number]['key'];
 
 const ROLE_LABEL: Record<string, string> = { decisor: 'Decisor', operacional: 'Operacional', financeiro: 'Financeiro', aprovador_icp: 'Aprova o ICP' };
 const BILLING_LABEL: Record<string, string> = { mensal: 'por mês', contratacao: 'na contratação', volume: 'por volume', sessao: 'por sessão' };
-const DIMENSION_LABEL: Record<string, string> = { segmento: 'Segmento', regiao: 'Região', porte: 'Porte', cargo: 'Cargo', area: 'Área', senioridade: 'Senioridade' };
+const DIMENSION_LABEL: Record<string, string> = { segmento: 'Segmento', estado: 'Estado', regiao: 'Região', porte: 'Porte', cargo: 'Cargo', area: 'Área', senioridade: 'Senioridade' };
 const CAUSE_ICON: Record<string, IconName> = { atraso: 'relogio', bloqueio: 'bloqueio', contrato: 'contrato', sinal: 'aviso' };
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
