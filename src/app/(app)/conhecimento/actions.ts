@@ -1,13 +1,13 @@
 'use server';
 
-import { and, count, eq, max, or, sql } from 'drizzle-orm';
+import { and, count, eq, inArray, max, or, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 
 import { db } from '@/db';
 import { environments, interactions, mentions, pages, skills, templateSteps, type PageKind } from '@/db/schema';
 import { canConfigure, canSeePage } from '@/lib/access';
-import { PAGE_KINDS, PAGE_STATUS, type PageStatus } from '@/lib/knowledge';
+import { PAGE_KINDS, PAGE_STATUS, subtreeIds, type PageStatus } from '@/lib/knowledge';
 import { getMe, type Me } from '@/lib/session';
 
 type Result = { ok: true } | { ok: false; error: string };
@@ -33,28 +33,46 @@ async function personalArea(me: Me) {
    Páginas
    ========================================================================== */
 
-/** Nova página já com área e tipo escolhidos. Sem área, cai no Pessoal de quem criou. */
-export async function createKnowledgePage(input: { title?: string; areaId?: number; kind?: string }) {
+/** Nova página já com área e tipo escolhidos. Dentro de outra página, mora na área dela. Sem área, cai no Pessoal. */
+export async function createKnowledgePage(input: { title?: string; areaId?: number; parentId?: number; kind?: string }) {
   const me = await getMe();
-  const env = (input.areaId ? await usableArea(me, input.areaId) : null) ?? (await personalArea(me));
-  const kind = (input.kind && input.kind in PAGE_KINDS ? input.kind : 'documento') as PageKind;
+  const parent = input.parentId && (await canSeePage(me, input.parentId)) ? (await db.select().from(pages).where(eq(pages.id, input.parentId)))[0] : undefined;
+  const areaId = parent?.environmentId ?? input.areaId;
+  const env = (areaId ? await usableArea(me, areaId) : null) ?? (await personalArea(me));
+  const kind = (input.kind && input.kind in PAGE_KINDS ? input.kind : (parent?.kind ?? 'documento')) as PageKind;
   const [page] = await db
     .insert(pages)
-    .values({ environmentId: env.id, title: input.title?.trim() || 'Sem título', kind, ownerId: me.id, updatedById: me.id })
+    .values({ environmentId: env.id, parentId: parent && parent.environmentId === env.id ? parent.id : null, title: input.title?.trim() || 'Sem título', kind, ownerId: me.id, updatedById: me.id })
     .returning({ id: pages.id });
   refresh();
   redirect(`/paginas/${page.id}`);
 }
 
-/** Muda a classificação da página: área (mover), tipo e situação. */
-export async function updatePageMeta(pageId: number, patch: { areaId?: number; kind?: string; status?: string }): Promise<Result> {
+/**
+ * Muda a classificação da página: área, página mãe, tipo e situação.
+ * Mudar de área ou de mãe leva junto as subpáginas. Escolher uma mãe põe a página na área dela.
+ */
+export async function updatePageMeta(pageId: number, patch: { areaId?: number; parentId?: number | null; kind?: string; status?: string }): Promise<Result> {
   const me = await getMe();
   if (!(await canSeePage(me, pageId))) return { ok: false, error: 'Página não encontrada.' };
+  const [page] = await db.select().from(pages).where(eq(pages.id, pageId));
   const set: Partial<typeof pages.$inferInsert> = { updatedAt: new Date(), updatedById: me.id };
-  if (patch.areaId !== undefined) {
-    const env = await usableArea(me, patch.areaId);
-    if (!env) return { ok: false, error: 'Área não encontrada.' };
-    set.environmentId = env.id;
+  let moveTo: number | undefined;
+  if (patch.parentId) {
+    const [parent] = (await canSeePage(me, patch.parentId)) ? await db.select().from(pages).where(eq(pages.id, patch.parentId)) : [];
+    if (!parent || parent.entityType || !parent.environmentId) return { ok: false, error: 'Página mãe não encontrada.' };
+    const tree = await db.select({ id: pages.id, parentId: pages.parentId }).from(pages).where(eq(pages.environmentId, page.environmentId ?? parent.environmentId));
+    if (subtreeIds(tree, pageId).has(parent.id)) return { ok: false, error: 'Uma página não pode ficar dentro dela mesma.' };
+    set.parentId = parent.id;
+    moveTo = parent.environmentId;
+  } else if (patch.parentId === null) set.parentId = null;
+  if (patch.areaId !== undefined && moveTo === undefined) {
+    moveTo = patch.areaId;
+    if (patch.areaId !== page.environmentId && patch.parentId === undefined) set.parentId = null;
+  }
+  if (moveTo !== undefined) {
+    if (!(await usableArea(me, moveTo))) return { ok: false, error: 'Área não encontrada.' };
+    set.environmentId = moveTo;
   }
   if (patch.kind !== undefined) {
     if (!(patch.kind in PAGE_KINDS)) return { ok: false, error: 'Tipo inválido.' };
@@ -64,7 +82,12 @@ export async function updatePageMeta(pageId: number, patch: { areaId?: number; k
     if (!(patch.status in PAGE_STATUS)) return { ok: false, error: 'Situação inválida.' };
     set.status = patch.status as PageStatus;
   }
-  await db.update(pages).set(set).where(eq(pages.id, pageId));
+  await db.transaction(async (tx) => {
+    await tx.update(pages).set(set).where(eq(pages.id, pageId));
+    if (moveTo === undefined || !page.environmentId || moveTo === page.environmentId) return;
+    const tree = await tx.select({ id: pages.id, parentId: pages.parentId }).from(pages).where(eq(pages.environmentId, page.environmentId));
+    await tx.update(pages).set({ environmentId: moveTo }).where(inArray(pages.id, [...subtreeIds(tree, pageId)]));
+  });
   refresh();
   return { ok: true };
 }
@@ -83,7 +106,7 @@ export async function duplicatePage(pageId: number) {
   const [page] = await db.select().from(pages).where(eq(pages.id, pageId));
   const [copy] = await db
     .insert(pages)
-    .values({ environmentId: page.environmentId, title: `${page.title} (cópia)`, icon: page.icon, kind: page.kind, status: 'rascunho', ownerId: me.id, updatedById: me.id, content: page.content })
+    .values({ environmentId: page.environmentId, parentId: page.parentId, title: `${page.title} (cópia)`, icon: page.icon, kind: page.kind, status: 'rascunho', ownerId: me.id, updatedById: me.id, content: page.content })
     .returning({ id: pages.id });
   refresh();
   redirect(`/paginas/${copy.id}`);

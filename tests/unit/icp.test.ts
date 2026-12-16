@@ -6,7 +6,8 @@ import { db } from '@/db';
 import * as s from '@/db/schema';
 import { icpHistory, icpOnDate } from '@/lib/icp';
 import { CARLA, DAVI, LUIZ, actAs } from '../support/actor';
-import { accountIdByName } from '../support/factory';
+import { accountIdByName, checkAll, newClient, tasksOf } from '../support/factory';
+import { completeTask } from '@/app/(app)/task-actions';
 
 const empty = { grayArea: '', contactsPerCompany: null, reason: '' };
 
@@ -33,7 +34,11 @@ describe('ICP', () => {
     await actAs(LUIZ);
     const horizonte = await accountIdByName('Horizonte Estúdio');
     const { versionId } = await openIcpDraft(horizonte, 'Entrar indústria, tirar varejo');
-    await saveIcpDraft(versionId!, { ...empty, criteria: { segmento: { incluir: 'Indústria de embalagens, Serviços profissionais', excluir: 'Varejo' }, cargo: { incluir: 'Diretor comercial' } } });
+    const criteria = { segmento: { incluir: 'Indústria de embalagens, Serviços profissionais', excluir: 'Varejo' }, cargo: { incluir: 'dir. comercial' } };
+    // Valor fora das listas só entra com confirmação; apelido ("Dir. Comercial") casa sozinho.
+    const asked = await saveIcpDraft(versionId!, { ...empty, criteria });
+    expect(asked).toMatchObject({ ok: false, missing: [{ key: 'segmento:Indústria de embalagens' }, { key: 'segmento:Varejo' }] });
+    expect(await saveIcpDraft(versionId!, { ...empty, criteria, createMissing: ['segmento:Indústria de embalagens', 'segmento:Varejo'] })).toEqual({ ok: true });
     const contactId = await contactOf(horizonte);
     expect(await approveIcp(versionId!, { contactId, approvedOn: '2026-12-01', effectiveOn: '2026-12-02', evidenceUrl: 'https://exemplo.com/email' })).toEqual({ ok: true });
     const history = await icpHistory(horizonte);
@@ -49,9 +54,9 @@ describe('ICP', () => {
     const horizonte = await accountIdByName('Horizonte Estúdio');
     const { versionId } = await openIcpDraft(horizonte, 'Exemplos novos');
     const examples = { entra: 'Metalúrgica Exemplo; mesmo perfil dos melhores clientes\n12.345.678/0001-95; indicada pelo cliente', fica_fora: 'Varejo Qualquer; já é cliente\nmetalúrgica exemplo; repetida, ignora' };
-    expect(await saveIcpDraft(versionId!, { ...empty, criteria: { segmento: { incluir: 'Software' } }, examples })).toEqual({ ok: true });
+    expect(await saveIcpDraft(versionId!, { ...empty, criteria: { segmento: { incluir: 'Software para empresas' } }, examples })).toEqual({ ok: true });
     // Salvar de novo com o mesmo texto não duplica nada.
-    expect(await saveIcpDraft(versionId!, { ...empty, criteria: { segmento: { incluir: 'Software' } }, examples })).toEqual({ ok: true });
+    expect(await saveIcpDraft(versionId!, { ...empty, criteria: { segmento: { incluir: 'Software para empresas' } }, examples })).toEqual({ ok: true });
     const [draft] = await icpHistory(horizonte);
     expect(draft.examples).toEqual([
       { verdict: 'entra', name: 'Metalúrgica Exemplo', cnpj: null, reason: 'mesmo perfil dos melhores clientes' },
@@ -59,7 +64,7 @@ describe('ICP', () => {
       { verdict: 'fica_fora', name: 'Varejo Qualquer', cnpj: null, reason: 'já é cliente' },
     ]);
     // Salvar sem mexer nos exemplos mantém os que estão lá.
-    await saveIcpDraft(versionId!, { ...empty, criteria: { segmento: { incluir: 'Software' } } });
+    await saveIcpDraft(versionId!, { ...empty, criteria: { segmento: { incluir: 'Software para empresas' } } });
     expect((await icpHistory(horizonte))[0].examples).toHaveLength(3);
     await approveIcp(versionId!, { contactId: await contactOf(horizonte), approvedOn: '2026-12-01', effectiveOn: '2026-12-01', evidenceUrl: '' });
     const next = await openIcpDraft(horizonte, 'Próxima');
@@ -93,5 +98,50 @@ describe('ICP', () => {
     await actAs(CARLA);
     const aurora = await accountIdByName('Aurora Comercial');
     expect((await openIcpDraft(aurora, 'x')).ok).toBe(false);
+  });
+
+  it('aprovar o ICP responde a decisão marcada no passo, mesmo com outro título', async () => {
+    await actAs(DAVI);
+    const { accountId } = await newClient({ ownerEmail: LUIZ, services: [{ shortName: 'Leads', cents: 3_000_00 }] });
+    const [org] = await db.select({ id: s.accounts.organizationId }).from(s.accounts).where(eq(s.accounts.id, accountId));
+    const [contact] = await db.insert(s.contacts).values({ organizationId: org.id, name: 'Quem aprova' }).returning();
+    await db.insert(s.accountContacts).values({ accountId, contactId: contact.id, roles: ['aprovador_icp'] });
+    await actAs(LUIZ);
+    const tasks = await tasksOf(accountId);
+    for (const title of ['Fazer o kickoff com o cliente', 'Montar o ICP e mandar para aprovação']) {
+      const t = tasks.find((x) => x.title === title)!;
+      await checkAll(t.id);
+      await completeTask(t.id);
+    }
+    const decision = tasks.find((t) => t.title === 'O cliente aprovou o ICP?')!;
+    await db.update(s.tasks).set({ title: 'Cliente deu o ok no perfil?' }).where(eq(s.tasks.id, decision.id));
+    const { versionId } = await openIcpDraft(accountId, '');
+    await saveIcpDraft(versionId!, { ...empty, criteria: { segmento: { incluir: 'Software para empresas' } } });
+    expect(await approveIcp(versionId!, { contactId: contact.id, approvedOn: '2026-12-01', effectiveOn: '2026-12-01', evidenceUrl: '' })).toEqual({ ok: true });
+    const [row] = await db.select().from(s.tasks).where(eq(s.tasks.id, decision.id));
+    expect(row.answer).toBe('sim');
+  });
+
+  it('decisão com item obrigatório aberto não fica respondida pela metade, e quem aprova é avisado', async () => {
+    await actAs(DAVI);
+    const { accountId } = await newClient({ ownerEmail: LUIZ, services: [{ shortName: 'Leads', cents: 3_000_00 }] });
+    const [org] = await db.select({ id: s.accounts.organizationId }).from(s.accounts).where(eq(s.accounts.id, accountId));
+    const [contact] = await db.insert(s.contacts).values({ organizationId: org.id, name: 'Quem aprova' }).returning();
+    await db.insert(s.accountContacts).values({ accountId, contactId: contact.id, roles: ['aprovador_icp'] });
+    await actAs(LUIZ);
+    const tasks = await tasksOf(accountId);
+    for (const title of ['Fazer o kickoff com o cliente', 'Montar o ICP e mandar para aprovação']) {
+      const t = tasks.find((x) => x.title === title)!;
+      await checkAll(t.id);
+      await completeTask(t.id);
+    }
+    const decision = tasks.find((t) => t.title === 'O cliente aprovou o ICP?')!;
+    await db.insert(s.checklistItems).values({ taskId: decision.id, text: 'Anexar o e-mail do cliente', required: true, position: 0 });
+    const { versionId } = await openIcpDraft(accountId, '');
+    await saveIcpDraft(versionId!, { ...empty, criteria: { segmento: { incluir: 'Software para empresas' } } });
+    const r = await approveIcp(versionId!, { contactId: contact.id, approvedOn: '2026-12-01', effectiveOn: '2026-12-01', evidenceUrl: '' });
+    expect(r).toMatchObject({ ok: true, warning: expect.stringContaining('obrigatório') });
+    const [row] = await db.select().from(s.tasks).where(eq(s.tasks.id, decision.id));
+    expect(row.answer).toBeNull();
   });
 });

@@ -6,6 +6,7 @@ import { cx } from './cx';
  */
 export const ICONS = {
   calendario: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
+  lapis: 'M4 20h4L19 9l-4-4L4 16zM14 6l4 4',
   inicio: 'M4 11l8-7 8 7v9h-5v-5h-6v5H4z',
   hoje: 'M5 12l4 4L19 6',
   conversas: 'M21 12a8 8 0 01-11.6 7.1L4 20.5l1.4-5.1A8 8 0 1121 12z',
@@ -49,6 +50,7 @@ export const ICONS = {
   grafo: 'M6 7a2 2 0 100-4 2 2 0 000 4zm12 4a2 2 0 100-4 2 2 0 000 4zM8 21a2 2 0 100-4 2 2 0 000 4zM7.6 6.2l8.6 2.6M7.3 17.3l-.9-10.3m9.9 2.8L9.4 17.6',
   quadro: 'M4 5h4v14H4zM10 5h4v9h-4zM16 5h4v6h-4z',
   lista: 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01',
+  lixeira: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
   tabela: 'M4 5h16v14H4zM4 10h16M4 15h16M10 5v14',
   linha: 'M4 6h8M8 12h10M6 18h7',
   pagina: 'M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6',

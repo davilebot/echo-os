@@ -42,7 +42,7 @@ export async function accountDetail(accountId: number) {
 
   const [contactRows, contractRows, itemRows, changeRows, projectRows, interactionRows, notePages, icp, deliveryRows, backlinks] = await Promise.all([
     db
-      .select({ id: contacts.id, name: contacts.name, title: contacts.title, email: contacts.email, phone: contacts.phone, roles: accountContacts.roles, primary: accountContacts.primary })
+      .select({ id: contacts.id, name: contacts.name, title: contacts.title, titleId: contacts.titleId, cargo: sql<string | null>`(select label from taxonomy_values v where v.id = ${contacts.titleId})`, email: contacts.email, phone: contacts.phone, linkedin: contacts.linkedin, roles: accountContacts.roles, primary: accountContacts.primary })
       .from(accountContacts)
       .innerJoin(contacts, eq(contacts.id, accountContacts.contactId))
       .where(eq(accountContacts.accountId, accountId))

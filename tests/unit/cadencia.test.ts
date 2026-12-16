@@ -5,6 +5,7 @@ import { recordDelivery } from '@/app/(app)/delivery-actions';
 import { approveIcp, openIcpDraft, saveIcpDraft } from '@/app/(app)/icp-actions';
 import { answerDecision, completeTask } from '@/app/(app)/task-actions';
 import { db } from '@/db';
+import { todayISO, workday } from '@/lib/format';
 import * as s from '@/db/schema';
 import { nextMonthSameDay } from '@/lib/routine-engine';
 import { CARLA, DAVI, LUIZ, actAs } from '../support/actor';
@@ -25,7 +26,7 @@ async function atListDelivery() {
   await db.insert(s.accountContacts).values({ accountId, contactId: contact.id });
   await actAs(LUIZ);
   const { versionId } = await openIcpDraft(accountId, '');
-  await saveIcpDraft(versionId!, { criteria: { segmento: { incluir: 'Software' } }, grayArea: '', contactsPerCompany: null, reason: '' });
+  await saveIcpDraft(versionId!, { criteria: { segmento: { incluir: 'Software para empresas' } }, grayArea: '', contactsPerCompany: null, reason: '' });
   await approveIcp(versionId!, { contactId: contact.id, approvedOn: '2026-01-01', effectiveOn: '2026-01-01', evidenceUrl: '' });
   const tasks = await tasksOf(accountId);
   for (const title of ['Fazer o kickoff com o cliente', 'Montar o ICP e mandar para aprovação']) {
@@ -56,7 +57,7 @@ describe('cadência do próximo ciclo', () => {
     const { accountId, list } = await atListDelivery();
     await closeCycle(accountId, list.id);
     const next = (await tasksOf(accountId)).find((t) => t.title === 'Entregar a lista do ciclo · ciclo 2')!;
-    expect(next.dueOn).toBe(nextMonthSameDay(list.dueOn!));
+    expect(next.dueOn).toBe(workday(nextMonthSameDay(list.dueOn!)));
   });
 
   it('após a primeira parcial: a primeira entrega já abre o próximo ciclo, uma vez só', async () => {
@@ -72,9 +73,13 @@ describe('cadência do próximo ciclo', () => {
     expect((await tasksOf(accountId)).filter((t) => t.title === 'Entregar a lista do ciclo · ciclo 2').length).toBe(1);
   });
 
-  it('mês seguinte no mesmo dia respeita mês curto', () => {
+  it('mês seguinte no mesmo dia respeita mês curto', async () => {
     expect(nextMonthSameDay('2026-01-31')).toBe('2026-02-28');
     expect(nextMonthSameDay('2026-12-10')).toBe('2027-01-10');
+    // Conta sempre do primeiro ciclo: 8 meses depois de 15/05 é 15/01, sem escorregar.
+    const { monthsLater } = await import('@/lib/routine-engine');
+    expect(monthsLater('2027-05-15', 8)).toBe('2028-01-15');
+    expect(monthsLater('2027-01-31', 1)).toBe('2027-02-28');
   });
 });
 
@@ -93,8 +98,9 @@ describe('passo em paralelo', () => {
     const after = await tasksOf(accountId);
     const material = after.find((t) => t.title === 'Enviar o material da sessão')!;
     const ask = after.find((t) => t.title === 'Perguntar se a sessão ajudou')!;
-    const today = new Date().toISOString().slice(0, 10);
-    const plus = (n: number) => new Date(Date.parse(`${today}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+    const today = todayISO(); // o app conta o dia no fuso de São Paulo
+    // Prazo de rotina que cai no fim de semana vai para a segunda.
+    const plus = (n: number) => workday(new Date(Date.parse(`${today}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10));
     expect(material.dueOn).toBe(plus(1));
     expect(ask.dueOn).toBe(plus(7));
 
@@ -105,5 +111,16 @@ describe('passo em paralelo', () => {
     expect(await completeTask(ask.id)).toEqual({ ok: true });
     // A decisão seguinte passa a contar da pergunta, não do material.
     expect((await tasksOf(accountId)).find((t) => t.title === 'Vai ter nova sessão?')!.dueOn).toBe(plus(3));
+  });
+});
+
+describe('dia útil', () => {
+  it('pula feriados móveis: Carnaval, Sexta-feira Santa e Corpus Christi', async () => {
+    const { easter } = await import('@/lib/format');
+    expect(easter(2026)).toBe('2026-04-05');
+    expect(easter(2027)).toBe('2027-03-28');
+    expect(workday('2027-02-08')).toBe('2027-02-10'); // segunda e terça de Carnaval
+    expect(workday('2026-04-03')).toBe('2026-04-06'); // Sexta-feira Santa, depois o fim de semana
+    expect(workday('2026-06-04')).toBe('2026-06-05'); // Corpus Christi
   });
 });

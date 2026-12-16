@@ -2,10 +2,11 @@
  * Motor das rotinas. Sem 'server-only' de propósito: o seed usa o mesmo código
  * que as telas, então a demonstração nasce exatamente como nasceria de verdade.
  */
-import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 
 import * as s from '@/db/schema';
+import { todayISO, workday } from '@/lib/format';
 
 type DB = PostgresJsDatabase<typeof s>;
 type Step = typeof s.templateSteps.$inferSelect;
@@ -55,7 +56,9 @@ async function generateFrom(db: DB, project: typeof s.projects.$inferSelect, ste
   for (let i = startIndex; i < steps.length; i++) {
     const step = steps[i];
     if (step.kind === 'repetir') break;
-    const due = addDays(date, step.delayDays);
+    // Passo que espera outra rotina: só nasce quando o passo esperado for concluído (releaseWaiting).
+    if (step.waitForStepId && !(await waitedDone(db, project.id, step.waitForStepId))) break;
+    const due = workday(addDays(date, step.delayDays));
     const typeId = step.kind === 'decisao' ? decision ?? step.taskTypeId : step.taskTypeId;
     if (!typeId) throw new Error(`Passo sem tipo: ${step.title}`);
     const [task] = await db
@@ -87,6 +90,30 @@ async function generateFrom(db: DB, project: typeof s.projects.$inferSelect, ste
   return created;
 }
 
+async function waitedDone(db: DB, projectId: number, stepId: number) {
+  const [row] = await db.select({ id: s.tasks.id }).from(s.tasks).where(and(eq(s.tasks.projectId, projectId), eq(s.tasks.templateStepId, stepId), sql`${s.tasks.completedAt} is not null`)).limit(1);
+  return Boolean(row);
+}
+
+/**
+ * Concluiu um passo que outra rotina esperava: cria o passo que esperava (e os
+ * seguintes dele), contando o prazo a partir de hoje. Só na primeira vez.
+ */
+async function releaseWaiting(db: DB, project: typeof s.projects.$inferSelect, stepId: number, actorId: number, today: string) {
+  const waiting = await db.select().from(s.templateSteps).where(eq(s.templateSteps.waitForStepId, stepId));
+  const created: number[] = [];
+  for (const w of waiting) {
+    if (await occurrenceExists(db, project.id, w.id, 1)) continue;
+    const steps = await stepsOf(db, w.templateId);
+    const index = steps.findIndex((st) => st.id === w.id);
+    // O passo anterior da rotina que espera, se já existe, fica como dependência.
+    const before = index > 0 ? (await db.select({ id: s.tasks.id }).from(s.tasks).where(and(eq(s.tasks.projectId, project.id), eq(s.tasks.templateStepId, steps[index - 1].id))).orderBy(desc(s.tasks.id)).limit(1))[0] : undefined;
+    if (index > 0 && !before) continue;
+    created.push(...(await generateFrom(db, project, steps, index, today, before?.id ?? null, 1, actorId)));
+  }
+  return created;
+}
+
 /** O gatilho: o serviço entrou no contrato, a rotina dele começa. */
 export async function startRoutine(db: DB, projectId: number, templateId: number, startOn: string, actorId: number) {
   const [project] = await db.select().from(s.projects).where(eq(s.projects.id, projectId));
@@ -95,12 +122,15 @@ export async function startRoutine(db: DB, projectId: number, templateId: number
   return generateFrom(db, project, steps, 0, startOn, null, 1, actorId);
 }
 
-/** Mesmo dia do mês seguinte; em mês mais curto, o último dia dele. */
-export function nextMonthSameDay(iso: string) {
+/** Mesmo dia N meses depois; em mês mais curto, o último dia dele. */
+export function monthsLater(iso: string, n: number) {
   const [y, m, d] = iso.split('-').map(Number);
-  const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
-  return new Date(Date.UTC(y, m, Math.min(d, last))).toISOString().slice(0, 10);
+  const last = new Date(Date.UTC(y, m - 1 + n + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(y, m - 1 + n, Math.min(d, last))).toISOString().slice(0, 10);
 }
+
+/** Mesmo dia do mês seguinte; em mês mais curto, o último dia dele. */
+export const nextMonthSameDay = (iso: string) => monthsLater(iso, 1);
 
 async function occurrenceExists(db: DB, projectId: number, stepId: number, occurrence: number) {
   const [row] = await db.select({ id: s.tasks.id }).from(s.tasks).where(and(eq(s.tasks.projectId, projectId), eq(s.tasks.templateStepId, stepId), eq(s.tasks.occurrence, occurrence))).limit(1);
@@ -113,8 +143,10 @@ async function occurrenceExists(db: DB, projectId: number, stepId: number, occur
  */
 async function cycleBase(db: DB, projectId: number, repeat: Step, first: Step, occurrence: number, today: string) {
   if (repeat.cadence === 'mesmo_dia') {
-    const [prev] = await db.select({ dueOn: s.tasks.dueOn }).from(s.tasks).where(and(eq(s.tasks.projectId, projectId), eq(s.tasks.templateStepId, first.id), eq(s.tasks.occurrence, occurrence))).limit(1);
-    if (prev?.dueOn) return addDays(nextMonthSameDay(prev.dueOn), -first.delayDays);
+    // Conta sempre do primeiro ciclo (N meses depois dele), não do anterior: o anterior pode ter
+    // ido para o próximo dia útil, e somar a partir dele faria o dia escorregar mês a mês.
+    const [anchor] = await db.select({ dueOn: s.tasks.dueOn }).from(s.tasks).where(and(eq(s.tasks.projectId, projectId), eq(s.tasks.templateStepId, first.id), eq(s.tasks.occurrence, 1))).limit(1);
+    if (anchor?.dueOn) return addDays(monthsLater(anchor.dueOn, occurrence), -first.delayDays);
   }
   return addDays(today, repeat.delayDays);
 }
@@ -153,6 +185,7 @@ export async function advanceRoutine(db: DB, taskId: number, actorId: number, to
   const index = steps.findIndex((st) => st.id === task.templateStepId);
   if (index < 0) return [];
   const step = steps[index];
+  const released = await releaseWaiting(db, project, step.id, actorId, today);
 
   // Fim do onboarding: o item do contrato passa para operação.
   if (step.endsOnboarding && project.contractItemId) {
@@ -160,7 +193,7 @@ export async function advanceRoutine(db: DB, taskId: number, actorId: number, to
   }
 
   // Passo em paralelo é um ramo: termina nele, a rotina segue pelo caminho principal.
-  if (step.parallel) return [];
+  if (step.parallel) return released;
 
   // Já existe sucessora prevista no caminho principal: a liberação de prazos cuida dela.
   const [next] = await db
@@ -169,30 +202,30 @@ export async function advanceRoutine(db: DB, taskId: number, actorId: number, to
     .innerJoin(s.tasks, eq(s.tasks.id, s.taskDependencies.afterId))
     .leftJoin(s.templateSteps, eq(s.templateSteps.id, s.tasks.templateStepId))
     .where(and(eq(s.taskDependencies.beforeId, taskId), sql`coalesce(${s.templateSteps.parallel}, false) = false`));
-  if (next) return [];
+  if (next) return released;
 
   let target = index + 1;
   let occurrence = task.occurrence;
   let base = today;
   if (step.kind === 'decisao' && task.answer === 'nao') {
-    if (!step.jumpToStepId) return [];
+    if (!step.jumpToStepId) return released;
     target = steps.findIndex((st) => st.id === step.jumpToStepId);
   } else {
     // Os ramos em paralelo deste passo já nasceram com ele.
     while (steps[target]?.parallel) target++;
   }
   const after = steps[target];
-  if (!after) return [];
+  if (!after) return released;
   if (after.kind === 'repetir') {
-    if (!after.jumpToStepId) return [];
+    if (!after.jumpToStepId) return released;
     target = steps.findIndex((st) => st.id === after.jumpToStepId);
-    if (target < 0) return [];
+    if (target < 0) return released;
     occurrence += 1;
-    if (await occurrenceExists(db, project.id, steps[target].id, occurrence)) return [];
+    if (await occurrenceExists(db, project.id, steps[target].id, occurrence)) return released;
     base = await cycleBase(db, project.id, after, steps[target], task.occurrence, today);
   }
-  if (target < 0) return [];
-  return generateFrom(db, project, steps, target, base, task.id, occurrence, actorId);
+  if (target < 0) return released;
+  return [...released, ...(await generateFrom(db, project, steps, target, base, task.id, occurrence, actorId))];
 }
 
 /**
@@ -212,7 +245,7 @@ export async function provisionItem(db: DB, itemId: number, actorId: number, own
   if (!row) throw new Error('Item não encontrado.');
   const routines = await db.select().from(s.projectTemplates).where(eq(s.projectTemplates.serviceId, row.service.id)).orderBy(asc(s.projectTemplates.audience));
   const spaceId = row.service.spaceId ?? (await db.select({ id: s.spaces.id }).from(s.spaces).orderBy(asc(s.spaces.position)).limit(1))[0].id;
-  const startOn = row.item.startOn ?? row.contract.startOn ?? new Date().toISOString().slice(0, 10);
+  const startOn = row.item.startOn ?? row.contract.startOn ?? todayISO();
   const [project] = await db
     .insert(s.projects)
     .values({ spaceId, name: `${row.service.shortName} · ${row.org.tradeName}`, accountId: row.account.id, contractItemId: itemId, ownerId: ownerId ?? row.account.ownerId, startOn })

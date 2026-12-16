@@ -6,7 +6,7 @@ import { addStep, deleteStep, moveStep } from '@/app/(app)/service-actions';
 import { cx } from '@/components/cx';
 import { Icon } from '@/components/icons';
 import { shortDate } from '@/lib/format';
-import { days, repeatLabel, Inserter, KIND, previewDates, StepForm, type EditorStep, type Option, type Run } from './routine-parts';
+import { cycleOf, days, repeatLabel, Inserter, KIND, previewDates, StepForm, type EditorStep, type Option, type Run } from './routine-parts';
 
 /* Geometria do canvas, em px na escala 1. */
 const W = 236;
@@ -25,7 +25,7 @@ type Arc = { from: number; to: number; side: 'baixo' | 'cima'; label: string; de
  * pula) por baixo; o "repetir" fecha o ciclo por cima. Clicar num passo abre a
  * edição ao lado. Arrasta o fundo para andar; os botões dão zoom.
  */
-export function RoutineCanvas({ routineId, steps, types, people, who, run }: { routineId: number; steps: EditorStep[]; types: Option[]; people: Option[]; who: string; run: Run }) {
+export function RoutineCanvas({ routineId, steps, types, people, who, run, others = [] }: { routineId: number; steps: EditorStep[]; types: Option[]; people: Option[]; who: string; run: Run; others?: Option[] }) {
   const [selected, setSelected] = useState<number | null>(null);
   const [zoom, setZoom] = useState(1);
   const scroller = useRef<HTMLDivElement>(null);
@@ -61,6 +61,14 @@ export function RoutineCanvas({ routineId, steps, types, people, who, run }: { r
   const width = xOf(steps.length) + (hasEnd ? 120 : 0) + PAD_X - (hasEnd ? 0 : GAP);
   const height = top + H + below * LANE + (below ? 48 : 24) + PAD_Y;
   const mid = top + H / 2;
+  // Faixas de fundo: o que roda uma vez e o trecho que se repete.
+  const cycle = cycleOf(steps);
+  const bands = cycle
+    ? [
+        ...(cycle.start > 0 ? [{ x1: xOf(0) - 28, x2: xOf(cycle.start) - GAP / 2 - 6, label: 'Uma vez, no começo', tone: 'once' as const }] : []),
+        { x1: xOf(cycle.start) - (cycle.start > 0 ? GAP / 2 - 6 : 28), x2: xOf(cycle.end) + W + 28, label: `Ciclo, repete ${cycle.label}`, tone: 'cycle' as const },
+      ]
+    : [];
 
   // Ajusta o zoom para caber na largura na primeira vez.
   useEffect(() => {
@@ -122,6 +130,14 @@ export function RoutineCanvas({ routineId, steps, types, people, who, run }: { r
         >
           <div className="my-auto shrink-0" style={{ width: width * zoom + (sel ? 380 : 0), height: height * zoom }}>
             <div className="relative origin-top-left" style={{ width, height, transform: `scale(${zoom})` }}>
+              {bands.map((b) => (
+                <div key={b.label} className={cx('absolute rounded-[22px]', b.tone === 'cycle' ? 'bg-blue-soft ring-1 ring-blue-mark/20' : 'bg-fill/50 border border-dashed border-line')} style={{ left: b.x1, width: b.x2 - b.x1, top: 12, height: height - 24 }}>
+                  <span className={cx('absolute top-3 left-4 flex items-center gap-1.5 text-[11px] font-medium tracking-[0.06em] uppercase', b.tone === 'cycle' ? 'text-blue' : 'text-fg-3')}>
+                    {b.tone === 'cycle' ? <Icon name="relogio" className="size-3.5" /> : null}
+                    {b.label}
+                  </span>
+                </div>
+              ))}
               <svg width={width} height={height} className="absolute inset-0 overflow-visible" aria-hidden>
                 <defs>
                   <marker id="seta" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
@@ -206,7 +222,7 @@ export function RoutineCanvas({ routineId, steps, types, people, who, run }: { r
                     </span>
                     <span className="mt-2 line-clamp-2 text-[14px] leading-snug font-medium">{st.kind === 'repetir' ? `Volta ao passo ${index(st.jumpToStepId) + 1 || 1}` : st.title}</span>
                     <span className="mt-auto truncate text-[12px] text-fg-3">
-                      {st.kind === 'repetir' ? repeatLabel(st) : [p ? `Dia ${p.offset}` : null, st.parallel ? 'em paralelo' : null, st.kind === 'passo' ? type : null, person, st.checklist.length ? `${st.checklist.length} no checklist` : null].filter(Boolean).join(' · ')}
+                      {st.kind === 'repetir' ? repeatLabel(st) : [st.waitForStepId ? 'espera outra rotina' : p ? `Dia ${p.offset}` : null, st.parallel ? 'em paralelo' : null, st.kind === 'passo' ? type : null, person, st.checklist.length ? `${st.checklist.length} no checklist` : null].filter(Boolean).join(' · ')}
                     </span>
                   </button>
                 );
@@ -248,7 +264,7 @@ export function RoutineCanvas({ routineId, steps, types, people, who, run }: { r
                 </button>
               </span>
             </div>
-            <StepForm st={sel} index={selIndex} steps={steps} types={types} people={people} who={who} run={run} />
+            <StepForm st={sel} index={selIndex} steps={steps} types={types} people={people} who={who} run={run} others={others} />
           </section>
         ) : null}
 

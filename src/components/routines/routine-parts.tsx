@@ -21,6 +21,8 @@ export type EditorStep = {
   checklist: Array<{ text: string; required: boolean }>;
   parallel: boolean;
   cadence: 'apos_conclusao' | 'mesmo_dia' | 'apos_primeira_entrega';
+  waitForStepId: number | null;
+  icpRole: 'montar' | 'aprovar' | null;
 };
 
 export const CADENCE: Record<EditorStep['cadence'], string> = {
@@ -34,6 +36,22 @@ export function repeatLabel(st: EditorStep) {
   if (st.cadence === 'mesmo_dia') return 'todo mês, no mesmo dia';
   if (st.cadence === 'apos_primeira_entrega') return `${days(st.delayDays)} depois da primeira parcial`;
   return `depois de ${days(st.delayDays)}`;
+}
+/** Onde o ciclo começa e termina (índices), pelo primeiro "repetir". */
+export function cycleOf(steps: EditorStep[]) {
+  const end = steps.findIndex((st) => st.kind === 'repetir');
+  if (end < 0) return null;
+  const start = Math.max(0, steps.findIndex((st) => st.id === steps[end].jumpToStepId));
+  return { start, end, label: repeatLabel(steps[end]) };
+}
+
+/** Uma frase dizendo o que acontece uma vez e o que se repete. */
+export function cycleSentence(steps: EditorStep[]) {
+  const c = cycleOf(steps);
+  if (!steps.length) return null;
+  if (!c) return 'Esta rotina roda uma vez, do primeiro ao último passo. Para repetir um trecho, adicione um passo Repetir no fim e escolha para qual passo ele volta.';
+  const once = c.start === 0 ? '' : c.start === 1 ? 'O passo 1 acontece uma vez. ' : `Os passos 1 a ${c.start} acontecem uma vez. `;
+  return `${once}Do passo ${c.start + 1} ao ${c.end} é o ciclo, que se repete ${c.label}.`;
 }
 export type Option = { id: number; name: string };
 export type Result = { ok: true } | { ok: false; error: string };
@@ -93,8 +111,8 @@ export function Inserter({ onAdd, label, compact }: { onAdd: (kind: EditorStep['
 }
 
 /** O formulário de um passo: o mesmo no canvas e na lista. Salva a cada mudança. */
-export function StepForm({ st, index, steps, types, people, who, run }: { st: EditorStep; index: number; steps: EditorStep[]; types: Option[]; people: Option[]; who: string; run: Run }) {
-  const prev = index === 0 ? 'da assinatura' : 'do passo anterior';
+export function StepForm({ st, index, steps, types, people, who, run, others = [] }: { st: EditorStep; index: number; steps: EditorStep[]; types: Option[]; people: Option[]; who: string; run: Run; others?: Option[] }) {
+  const prev = st.waitForStepId ? 'do passo esperado' : index === 0 ? 'da assinatura' : 'do passo anterior';
   return (
     <div className="grid gap-5 text-[13.5px]">
       {st.kind !== 'repetir' ? (
@@ -154,6 +172,26 @@ export function StepForm({ st, index, steps, types, people, who, run }: { st: Ed
             <option value="titular">O {who}</option>
             {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
+        </label>
+      ) : null}
+      {st.kind !== 'repetir' ? (
+        <label className="grid gap-2">
+          <span className="text-[12.5px] text-fg-3">Ligação com o ICP</span>
+          <select value={st.icpRole ?? ''} onChange={(e) => run(() => updateStep(st.id, { icpRole: (e.target.value || null) as EditorStep['icpRole'] }))} className={field}>
+            <option value="">Nenhuma</option>
+            {st.kind === 'passo' ? <option value="montar">Montar o ICP: a tarefa leva ao ICP do cliente</option> : null}
+            {st.kind === 'decisao' ? <option value="aprovar">Aprovação do ICP: responde Sim quando o ICP for aprovado</option> : null}
+          </select>
+        </label>
+      ) : null}
+      {st.kind === 'passo' && others.length ? (
+        <label className="grid gap-2">
+          <span className="text-[12.5px] text-fg-3">Espera outra rotina</span>
+          <select value={st.waitForStepId ?? ''} onChange={(e) => run(() => updateStep(st.id, { waitForStepId: e.target.value ? Number(e.target.value) : null }))} className={field}>
+            <option value="">Não espera, segue o prazo</option>
+            {others.map((o) => <option key={o.id} value={o.id}>{`Espera concluir: ${o.name}`}</option>)}
+          </select>
+          <span className="text-[12px] text-fg-4">A tarefa só aparece quando o passo escolhido for concluído, e o prazo conta dali.</span>
         </label>
       ) : null}
       {st.kind === 'passo' && index > 0 ? (

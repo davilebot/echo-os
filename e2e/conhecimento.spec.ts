@@ -12,7 +12,8 @@ test('publica uma versão do processo e baixa em Markdown', async ({ page }) => 
   await expect(page.getByText('Versões publicadas')).toBeVisible();
 
   const download = page.waitForEvent('download');
-  await page.getByRole('link', { name: 'Baixar .md' }).click();
+  await page.getByRole('button', { name: 'Mais ações da página' }).click();
+  await page.getByRole('menuitem', { name: 'Baixar em Markdown' }).click();
   const file = await download;
   expect(file.suggestedFilename()).toBe('Processo-de-kickoff.md');
 });

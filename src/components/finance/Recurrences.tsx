@@ -10,6 +10,7 @@ import { Badge, Button, Field, Input, SegmentedControl, Select, cx } from '@/com
 import type { RecurrenceRow } from '@/lib/finance';
 import { money, shortDate, todayISO } from '@/lib/format';
 import { FinAccountSelect, SupplierField, useFinance } from './FinanceProvider';
+import { onForm } from '@/components/form-submit';
 
 const centsToInput = (c: number) => (c / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -80,7 +81,7 @@ function RecurrenceSheet({ row, onClose }: { row?: RecurrenceRow; onClose: () =>
   const cats = options.categories.filter((c) => c.kind === kind && (c.active || c.id === row?.categoryId));
   return (
     <Sheet open onClose={onClose} title={row ? row.title : 'Nova recorrência'} description={row ? 'Mudanças valem do mês atual em diante. O que já foi pago não muda.' : 'Gera um lançamento previsto em cada período.'}>
-      <form action={action} className="grid gap-4">
+      <form onSubmit={onForm(action)} className="grid gap-4">
         {row ? <input type="hidden" name="id" value={row.id} /> : null}
         <input type="hidden" name="kind" value={kind} />
         <SegmentedControl label="Tipo" value={kind} onChange={setKind} options={[{ value: 'despesa', label: 'Despesa' }, { value: 'receita', label: 'Receita' }]} />

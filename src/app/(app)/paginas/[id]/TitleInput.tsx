@@ -10,7 +10,7 @@ export function TitleInput({ id, title }: { id: number; title: string }) {
       placeholder="Sem título"
       onBlur={(e) => e.target.value !== title && void renamePage(id, e.target.value)}
       onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
-      className="w-full bg-transparent font-display text-[34px] leading-tight font-bold tracking-[-0.035em] outline-none placeholder:text-fg-4"
+      className="w-full bg-transparent font-display text-[36px] leading-[1.15] font-semibold tracking-[-0.03em] outline-none placeholder:text-fg-4"
     />
   );
 }

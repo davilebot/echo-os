@@ -1,15 +1,16 @@
 'use server';
 
-import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 
 import { db } from '@/db';
-import { accounts, auditLog, contractChanges, contractItems, contracts, healthSignals, interactions, organizations, people, services, taxonomyValues, type Billing } from '@/db/schema';
+import { accounts, auditLog, contractChanges, contractItems, contracts, healthSignals, interactionParticipants, interactions, organizations, people, projects, services, taxonomyValues, type Billing } from '@/db/schema';
 import { canSeeAccount } from '@/lib/access';
 import { syncContractCharges } from '@/lib/finance';
 import { todayISO } from '@/lib/format';
 import { provisionItem } from '@/lib/routine-engine';
+import { createTask } from './task-actions';
 import { getMe } from '@/lib/session';
 
 type Result = { ok: true } | { ok: false; error: string };
@@ -76,16 +77,55 @@ export async function createClient(input: { tradeName: string; cnpj: string; cit
   redirect(`/clientes/${id.accountId}?aba=servicos`);
 }
 
+const atOf = (iso: string) => (iso === todayISO() ? new Date() : new Date(`${iso}T12:00:00-03:00`));
+
+/** Corrige uma conversa: só quem registrou, o dono da conta ou a diretoria. */
+async function interactionGuard(id: number) {
+  const me = await getMe();
+  const [row] = await db.select({ accountId: interactions.accountId, createdById: interactions.createdById, ownerId: accounts.ownerId }).from(interactions).innerJoin(accounts, eq(accounts.id, interactions.accountId)).where(eq(interactions.id, id));
+  if (!row || (me.role !== 'diretoria' && row.createdById !== me.id && row.ownerId !== me.id)) return null;
+  return { me, accountId: row.accountId };
+}
+
+export async function updateInteraction(id: number, input: { typeId: number; at: string; title: string; summary: string; nextStep: string }): Promise<Result> {
+  const g = await interactionGuard(id);
+  if (!g) return { ok: false, error: 'Só quem registrou, o dono da conta ou a diretoria corrige a conversa.' };
+  if (!input.title.trim()) return { ok: false, error: 'Dê um título para a conversa.' };
+  if (!ISO.test(input.at)) return { ok: false, error: 'Escolha a data.' };
+  await db.update(interactions).set({ typeId: input.typeId, at: atOf(input.at), title: input.title.trim(), summary: input.summary.trim() || null, nextStep: input.nextStep.trim() || null }).where(eq(interactions.id, id));
+  revalidatePath(`/clientes/${g.accountId}`);
+  return { ok: true };
+}
+
+export async function deleteInteraction(id: number): Promise<Result> {
+  const g = await interactionGuard(id);
+  if (!g) return { ok: false, error: 'Só quem registrou, o dono da conta ou a diretoria apaga a conversa.' };
+  await db.delete(interactionParticipants).where(eq(interactionParticipants.interactionId, id));
+  await db.delete(interactions).where(eq(interactions.id, id));
+  await db.insert(auditLog).values({ entityType: 'conta', entityId: g.accountId, field: 'conversa_apagada', before: id as never, actorId: g.me.id });
+  revalidatePath(`/clientes/${g.accountId}`);
+  return { ok: true };
+}
+
 /** Registra uma conversa com o cliente. Conta como último contato. */
-export async function logInteraction(input: { accountId: number; typeId: number; at: string; title: string; summary: string; nextStep: string }): Promise<Result> {
+export async function logInteraction(input: { accountId: number; typeId: number; at: string; title: string; summary: string; nextStep: string; nextOn?: string }): Promise<Result> {
   const me = await getMe();
   if (!(await canSeeAccount(me, input.accountId))) return { ok: false, error: 'Sem acesso a este cliente.' };
   if (!input.title.trim()) return { ok: false, error: 'Dê um título para a conversa.' };
   if (!ISO.test(input.at)) return { ok: false, error: 'Escolha a data.' };
   const [type] = await db.select({ id: taxonomyValues.id }).from(taxonomyValues).where(and(eq(taxonomyValues.id, input.typeId), eq(taxonomyValues.taxonomy, 'tipo_interacao')));
   if (!type) return { ok: false, error: 'Escolha o tipo da conversa.' };
+  if (input.nextOn && (!ISO.test(input.nextOn) || !input.nextStep.trim())) return { ok: false, error: 'Para virar tarefa, o próximo passo precisa de texto e data.' };
   await db.insert(interactions).values({ accountId: input.accountId, typeId: input.typeId, at: input.at === todayISO() ? new Date() : new Date(`${input.at}T12:00:00-03:00`), title: input.title.trim(), summary: input.summary.trim() || null, nextStep: input.nextStep.trim() || null, createdById: me.id });
-  revalidatePath(`/clientes/${input.accountId}`);
+  if (input.nextOn) {
+    // O próximo passo com data vira tarefa de quem registrou, no serviço que essa pessoa cuida (ou no primeiro).
+    const [project] = await db.select({ id: projects.id }).from(projects).where(eq(projects.accountId, input.accountId)).orderBy(sql`${projects.ownerId} = ${me.id} desc`, projects.id).limit(1);
+    if (project) {
+      const r = await createTask({ projectId: project.id, title: input.nextStep.trim(), due: input.nextOn, forMe: true });
+      if (!r.ok) return r;
+    }
+  }
+  revalidatePath('/', 'layout');
   return { ok: true };
 }
 
@@ -132,6 +172,29 @@ export async function updateContract(contractId: number, input: ContractInput & 
   }
   await syncContractCharges(me.id);
   await db.insert(auditLog).values({ entityType: 'contrato', entityId: contractId, field: 'editado', before: contract.status as never, after: input.status as never, actorId: me.id });
+  revalidatePath('/', 'layout');
+  return { ok: true };
+}
+
+/**
+ * Renova o contrato por mais N meses a partir do fim atual. Fica no histórico
+ * do contrato como renovação; as cobranças dos meses novos nascem sozinhas.
+ */
+export async function renewContract(contractId: number, input: { months: number; note: string }): Promise<Result> {
+  const me = await getMe();
+  const [contract] = await db.select().from(contracts).where(eq(contracts.id, contractId));
+  if (!contract) return { ok: false, error: 'Contrato não encontrado.' };
+  const [account] = await db.select({ ownerId: accounts.ownerId }).from(accounts).where(eq(accounts.id, contract.accountId));
+  if (me.role !== 'diretoria' && account?.ownerId !== me.id) return { ok: false, error: 'Só a diretoria ou o dono da conta mexe no contrato.' };
+  if (!contract.endOn) return { ok: false, error: 'Este contrato não tem data de fim: não há o que renovar.' };
+  if (!Number.isInteger(input.months) || input.months < 1 || input.months > 60) return { ok: false, error: 'Renove por 1 a 60 meses.' };
+  const [y, m, d] = contract.endOn.split('-').map(Number);
+  const last = new Date(Date.UTC(y, m - 1 + input.months + 1, 0)).getUTCDate();
+  const endOn = new Date(Date.UTC(y, m - 1 + input.months, Math.min(d, last))).toISOString().slice(0, 10);
+  await db.update(contracts).set({ endOn, status: 'ativo', closedOn: null }).where(eq(contracts.id, contractId));
+  await db.insert(contractChanges).values({ contractId, kind: 'renovacao', effectiveOn: contract.endOn, note: input.note.trim() || `Renovado por ${input.months} meses, até ${endOn.split('-').reverse().join('/')}.`, authorId: me.id });
+  await syncContractCharges(me.id);
+  await db.insert(auditLog).values({ entityType: 'contrato', entityId: contractId, field: 'renovado', before: contract.endOn as never, after: endOn as never, actorId: me.id });
   revalidatePath('/', 'layout');
   return { ok: true };
 }

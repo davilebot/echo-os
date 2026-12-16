@@ -54,6 +54,8 @@ export default async function AjustesPage() {
       union all select 'prioridade', priority_id, count(*)::int from ${tasks} where priority_id is not null group by priority_id
       union all select 'tipo', type_id, count(*)::int from ${tasks} group by type_id`),
   ]);
+  // Cargos escritos à mão que ainda não casam com a lista: aparecem em Cargos para virar valor ou apelido.
+  const looseTitles = await db.execute<{ title: string; n: number }>(sql`select title, count(*)::int as n from contacts where title_id is null and title is not null and active group by title order by n desc, title limit 30`);
   const usedBy = (kind: string) => new Map(taskUse.filter((r) => r.kind === kind).map((r) => [Number(r.id), Number(r.n)]));
   const [byStatus, byPriority, byType] = [usedBy('status'), usedBy('prioridade'), usedBy('tipo')];
   const editable: EditableList[] = [
@@ -67,9 +69,13 @@ export default async function AjustesPage() {
       description: l.description,
       group: groupOf(l.key),
       system: l.system,
-      values: tax.filter((v) => v.taxonomy === l.key).map((v) => ({ id: v.id, label: v.label, active: v.active, used: usage.get(v.id) ?? 0 })),
+      nested: l.nested,
+      fields: l.fields,
+      appliesTo: l.appliesTo,
+      values: tax.filter((v) => v.taxonomy === l.key).map((v) => ({ id: v.id, label: v.label, active: v.active, used: usage.get(v.id) ?? 0, description: v.description, aliases: v.aliases, parentId: v.parentId, attrs: v.attrs })),
     })),
   ];
+  const catalog = Object.fromEntries(lists.map((l) => [l.key, tax.filter((v) => v.taxonomy === l.key).map((v) => ({ id: v.id, label: v.label, active: v.active }))]));
   return (
     <>
       <PageHeader title="Ajustes" />
@@ -129,9 +135,9 @@ export default async function AjustesPage() {
         <section id="listas" className="grid scroll-mt-20 gap-3">
           <div className="px-1">
             <h2 className="text-[15px] font-semibold">Listas</h2>
-            <p className="text-[13px] text-fg-3">As opções que aparecem nos formulários. Clique num valor para renomear, arraste para reordenar. Valor em uso não se apaga: desative e ele some dos formulários sem sumir dos registros antigos.</p>
+            <p className="text-[13px] text-fg-3">As opções que aparecem nos formulários. Clique num valor para renomear, arraste para reordenar. Pelo menu de cada valor dá para pôr apelidos, ligar a outros valores e mesclar duplicados. Valor em uso não se apaga: desative e ele some dos formulários sem sumir dos registros antigos.</p>
           </div>
-          <ListsEditor lists={editable} />
+          <ListsEditor lists={editable} catalog={catalog} looseTitles={looseTitles.map((r) => ({ title: r.title, n: Number(r.n) }))} />
         </section>
       </div>
     </>

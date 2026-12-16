@@ -5,8 +5,10 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 
 import { db } from '@/db';
-import { accounts, auditLog, contractItems, memberships, people, contracts, projectTemplates, projects, services, statuses, taskTypes, tasks, templateSteps, type Billing, type Cadence, type RoutineAudience, type StepKind } from '@/db/schema';
+import { accounts, auditLog, contractChanges, contractItems, memberships, people, contracts, projectTemplates, projects, services, statuses, taskTypes, tasks, templateSteps, type Billing, type Cadence, type RoutineAudience, type StepKind } from '@/db/schema';
 import { canConfigure } from '@/lib/access';
+import { syncContractCharges } from '@/lib/finance';
+import { todayISO } from '@/lib/format';
 import { provisionItem } from '@/lib/routine-engine';
 import { getMe } from '@/lib/session';
 
@@ -152,7 +154,7 @@ export async function addStep(routineId: number, afterPosition: number, kind: St
   return { ok: true };
 }
 
-export async function updateStep(stepId: number, patch: { title?: string; delayDays?: number; taskTypeId?: number | null; assignee?: 'titular' | 'pessoa'; assigneeId?: number | null; jumpToStepId?: number | null; endsOnboarding?: boolean; checklist?: Array<{ text: string; required: boolean }>; parallel?: boolean; cadence?: Cadence }): Promise<Result> {
+export async function updateStep(stepId: number, patch: { title?: string; delayDays?: number; taskTypeId?: number | null; assignee?: 'titular' | 'pessoa'; assigneeId?: number | null; jumpToStepId?: number | null; endsOnboarding?: boolean; checklist?: Array<{ text: string; required: boolean }>; parallel?: boolean; cadence?: Cadence; waitForStepId?: number | null; icpRole?: 'montar' | 'aprovar' | null }): Promise<Result> {
   await admin();
   if (patch.title !== undefined && !patch.title.trim()) return { ok: false, error: 'Dê um nome ao passo.' };
   if (patch.delayDays !== undefined && (patch.delayDays < 0 || patch.delayDays > 365)) return { ok: false, error: 'Prazo entre 0 e 365 dias.' };
@@ -160,6 +162,12 @@ export async function updateStep(stepId: number, patch: { title?: string; delayD
   if (patch.jumpToStepId) {
     const both = await db.select({ templateId: templateSteps.templateId }).from(templateSteps).where(inArray(templateSteps.id, [stepId, patch.jumpToStepId]));
     if (both.length !== 2 || both[0].templateId !== both[1].templateId) return { ok: false, error: 'O destino precisa ser um passo desta rotina.' };
+  }
+  if (patch.icpRole !== undefined && patch.icpRole !== null && !['montar', 'aprovar'].includes(patch.icpRole)) return { ok: false, error: 'Ligação com o ICP inválida.' };
+  if (patch.waitForStepId) {
+    // Só vale esperar um passo de outra rotina do mesmo serviço.
+    const rows = await db.select({ id: templateSteps.id, templateId: templateSteps.templateId, serviceId: projectTemplates.serviceId }).from(templateSteps).innerJoin(projectTemplates, eq(projectTemplates.id, templateSteps.templateId)).where(inArray(templateSteps.id, [stepId, patch.waitForStepId]));
+    if (rows.length !== 2 || rows[0].templateId === rows[1].templateId || rows[0].serviceId !== rows[1].serviceId) return { ok: false, error: 'Escolha um passo da outra rotina deste serviço.' };
   }
   await db.update(templateSteps).set(patch).where(eq(templateSteps.id, stepId));
   revalidatePath('/ajustes', 'layout');
@@ -191,5 +199,63 @@ export async function deleteStep(stepId: number): Promise<Result> {
   await db.delete(templateSteps).where(eq(templateSteps.id, stepId));
   await renumber(step.templateId);
   revalidatePath('/ajustes', 'layout');
+  return { ok: true };
+}
+
+/**
+ * Muda um serviço do contrato: novo valor a partir de um mês (fica no histórico
+ * como reajuste e corrige as cobranças ainda não pagas desse mês em diante) ou
+ * fim do serviço (as cobranças depois do fim são canceladas e as tarefas abertas
+ * da rotina dele, também).
+ */
+export async function updateContractItem(itemId: number, input: { amountCents: number; effectiveOn: string; endOn: string; note: string }): Promise<Result> {
+  const me = await getMe();
+  const [row] = await db
+    .select({ item: contractItems, ownerId: accounts.ownerId, accountId: accounts.id })
+    .from(contractItems)
+    .innerJoin(contracts, eq(contracts.id, contractItems.contractId))
+    .innerJoin(accounts, eq(accounts.id, contracts.accountId))
+    .where(eq(contractItems.id, itemId));
+  if (!row || (me.role !== 'diretoria' && row.ownerId !== me.id)) return { ok: false, error: 'Só a diretoria ou o dono da conta muda o contrato.' };
+  const { item } = row;
+  if (!Number.isFinite(input.amountCents) || input.amountCents < 0) return { ok: false, error: 'Valor inválido. Use só números, como 1.500,00.' };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.effectiveOn)) return { ok: false, error: 'Escolha a partir de quando vale o valor novo.' };
+  if (input.endOn && !/^\d{4}-\d{2}-\d{2}$/.test(input.endOn)) return { ok: false, error: 'Data de fim inválida.' };
+  if (input.endOn && input.endOn < item.startOn) {
+    // Fim antes do início é tirar do contrato (entrou por engano). Só sem nada recebido.
+    const [paid] = await db.execute<{ n: number }>(sql`select count(*)::int as n from settlements s join ledger_entries e on e.id = s.entry_id where e.contract_item_id = ${itemId} and s.reversed_at is null`);
+    if (paid?.n) return { ok: false, error: 'Este serviço já tem cobrança recebida. Encerre com uma data de fim em vez de tirar do contrato.' };
+  }
+
+  if (input.amountCents !== item.amountCents) {
+    // O valor vale do mês escolhido em diante: a cobrança é mensal, então conta do primeiro dia do mês.
+    const from = `${input.effectiveOn.slice(0, 7)}-01`;
+    await db.insert(contractChanges).values({ contractId: item.contractId, itemId, kind: 'reajuste', effectiveOn: from, beforeCents: item.amountCents, afterCents: input.amountCents, note: input.note.trim() || null, authorId: me.id });
+    await db.update(contractItems).set({ amountCents: input.amountCents }).where(eq(contractItems.id, itemId));
+    await db.execute(sql`
+      update ledger_entries e set amount_cents = ${input.amountCents}
+      where e.contract_item_id = ${itemId} and e.origin = 'contrato' and e.canceled_at is null and e.accrual_month >= ${from}::date
+        and not exists (select 1 from settlements s where s.entry_id = e.id and s.reversed_at is null)`);
+  }
+  const endOn = input.endOn || null;
+  if (endOn !== item.endOn) {
+    await db.update(contractItems).set({ endOn, ...(endOn && (endOn <= todayISO() || endOn < item.startOn) ? { phase: 'encerrado' as const } : {}) }).where(eq(contractItems.id, itemId));
+    // Serviço que já acabou (ou foi tirado) não conta mais como serviço ativo de ninguém.
+    if (endOn && (endOn <= todayISO() || endOn < item.startOn)) await db.update(projects).set({ status: endOn < item.startOn ? 'arquivado' : 'concluido' }).where(eq(projects.contractItemId, itemId));
+    if (endOn) {
+      await db.insert(contractChanges).values({ contractId: item.contractId, itemId, kind: 'encerramento', effectiveOn: endOn, note: input.note.trim() || null, authorId: me.id });
+      const [cancel] = await db.select({ id: statuses.id }).from(statuses).where(eq(statuses.category, 'cancelado')).limit(1);
+      if (cancel) {
+        await db.execute(sql`
+          update tasks t set status_id = ${cancel.id}
+          from projects p, statuses st
+          where p.id = t.project_id and p.contract_item_id = ${itemId} and st.id = t.status_id
+            and st.category not in ('concluido', 'cancelado') and (t.due_on is null or t.due_on > ${endOn}::date)`);
+      }
+    }
+    await syncContractCharges(me.id);
+  }
+  await db.insert(auditLog).values({ entityType: 'contrato', entityId: item.contractId, field: 'servico_editado', before: { amountCents: item.amountCents, endOn: item.endOn } as never, after: { amountCents: input.amountCents, endOn } as never, actorId: me.id });
+  revalidatePath('/', 'layout');
   return { ok: true };
 }

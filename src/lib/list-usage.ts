@@ -9,7 +9,7 @@ import { db } from '@/db';
  * referencia `taxonomy_values` entra aqui, senão o valor pode ser excluído
  * achando que ninguém usa (a chave estrangeira barra, mas com erro feio).
  */
-const REFERENCES: Array<[table: string, column: string]> = [
+export const REFERENCES: Array<[table: string, column: string]> = [
   ['organizations', 'segment_id'],
   ['organizations', 'size_id'],
   ['accounts', 'origin_id'],
@@ -19,6 +19,10 @@ const REFERENCES: Array<[table: string, column: string]> = [
   ['task_blocks', 'reason_id'],
   ['icp_criteria', 'value_id'],
   ['delivered_items', 'reason_id'],
+  ['contacts', 'title_id'],
+  ['record_values', 'value_id'],
+  // Valor com outros dentro dele (Sul › PR) conta como em uso.
+  ['taxonomy_values', 'parent_id'],
 ];
 
 /** Quantos registros usam cada valor. Sem `ids`, conta todos. */

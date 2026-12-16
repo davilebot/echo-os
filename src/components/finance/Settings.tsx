@@ -10,6 +10,7 @@ import { Badge, Button, Field, Input, Select, cx } from '@/components/ui';
 import type { CategoryOption } from '@/lib/finance';
 import { money, todayISO } from '@/lib/format';
 import { useFinance } from './FinanceProvider';
+import { onForm } from '@/components/form-submit';
 
 type Edit = { type: 'categoria'; row?: CategoryOption; kind: 'receita' | 'despesa' } | { type: 'conta'; id?: number } | { type: 'centro'; id?: number };
 
@@ -173,7 +174,7 @@ function CategorySheet({ row, kind, onClose }: { row?: CategoryOption; kind: 're
   const groups = options.categories.filter((c) => c.kind === kind && !c.parentId && c.id !== row?.id && c.active);
   return (
     <Sheet open onClose={onClose} title={row ? row.label : kind === 'despesa' ? 'Nova categoria de despesa' : 'Nova categoria de receita'}>
-      <form action={action} className="grid gap-4">
+      <form onSubmit={onForm(action)} className="grid gap-4">
         {row ? <input type="hidden" name="id" value={row.id} /> : null}
         <input type="hidden" name="kind" value={kind} />
         <Field label="Nome" htmlFor="c-name">
@@ -219,7 +220,7 @@ function AccountSheet({ id, onClose }: { id?: number; onClose: () => void }) {
   const opening = row ? (row.openingCents / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2 }) : '';
   return (
     <Sheet open onClose={onClose} title={row ? row.label : 'Nova conta'} description="O saldo atual é o inicial mais tudo o que entrou e saiu desde a data do saldo.">
-      <form action={action} className="grid gap-4">
+      <form onSubmit={onForm(action)} className="grid gap-4">
         {row ? <input type="hidden" name="id" value={row.id} /> : null}
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Nome" htmlFor="a-name">
@@ -264,7 +265,7 @@ function CenterSheet({ id, onClose }: { id?: number; onClose: () => void }) {
   useSaved(state, onClose, 'Centro de custo salvo');
   return (
     <Sheet open onClose={onClose} title={row ? row.label : 'Novo centro de custo'}>
-      <form action={action} className="grid gap-4">
+      <form onSubmit={onForm(action)} className="grid gap-4">
         {row ? <input type="hidden" name="id" value={row.id} /> : null}
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Nome" htmlFor="cc-name">

@@ -63,7 +63,7 @@ export async function metricsBoard(me: Me) {
         id: people.id,
         name: people.name,
         open: sql<number>`count(*) filter (where ${statuses.category} not in ('concluido','cancelado'))::int`,
-        late: sql<number>`count(*) filter (where ${statuses.category} not in ('concluido','cancelado') and ${tasks.dueOn} < ${today})::int`,
+        late: sql<number>`count(*) filter (where ${statuses.category} not in ('concluido','cancelado') and ${tasks.dueOn} < ${today} and not exists (select 1 from task_blocks b where b.task_id = ${tasks.id} and b.resolved_at is null))::int`,
         done30: sql<number>`count(*) filter (where ${tasks.completedAt} >= ${since30}::date)::int`,
         onTime30: sql<number>`count(*) filter (where ${tasks.completedAt} >= ${since30}::date and (${tasks.dueOn} is null or ${tasks.completedAt}::date <= ${tasks.dueOn}))::int`,
       })

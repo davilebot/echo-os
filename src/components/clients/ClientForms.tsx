@@ -1,10 +1,10 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useState, useTransition, type ReactNode } from 'react';
+import { useEffect, useState, useTransition, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
-import { createClient, logInteraction, raiseSignal, resolveSignal, updateContract, type ContractInput, type ContractItemInput } from '@/app/(app)/account-actions';
+import { createClient, deleteInteraction, logInteraction, updateInteraction, raiseSignal, renewContract, resolveSignal, updateContract, type ContractInput, type ContractItemInput } from '@/app/(app)/account-actions';
 import { cx } from '@/components/cx';
 import { Icon } from '@/components/icons';
 import { useToast } from '@/components/toast';
@@ -12,27 +12,39 @@ import { Button } from '@/components/ui';
 import type { Billing } from '@/db/schema';
 import { money, todayISO } from '@/lib/format';
 import { parseMoney } from '@/lib/parse-money';
+import { onForm } from '@/components/form-submit';
 
 type Option = { id: number; name: string };
 export const field = 'h-10 w-full rounded-ctl bg-sunken px-3 text-[13.5px] outline-none ring-1 ring-line ring-inset focus:ring-accent-mark';
 
-export function Label({ text, children, className }: { text: string; children: ReactNode; className?: string }) {
+export function Label({ text, children, className, hint }: { text: string; children: ReactNode; className?: string; hint?: string }) {
   return (
     <label className={cx('grid content-start gap-2', className)}>
       <span className="text-[12.5px] text-fg-3">{text}</span>
       {children}
+      {hint ? <span className="text-[12px] leading-snug text-fg-4">{hint}</span> : null}
     </label>
   );
 }
 
 /** Painel que abre por cima, em vez de mandar para outra tela. */
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
   // Portal: o cabeçalho tem desfoque, que prenderia o "fixed" dentro dele.
   return createPortal(
     <div className="fixed inset-0 z-[70] grid place-items-end md:place-items-center" role="dialog" aria-label={title}>
       <button type="button" aria-label="Fechar" className="absolute inset-0 bg-[var(--scrim)] animate-[fade-in_200ms]" onClick={onClose} />
       <div className="relative max-h-[90dvh] w-full overflow-y-auto rounded-t-sheet bg-surface p-6 shadow-pop md:w-[560px] md:rounded-sheet md:p-8">
-        <h2 className="mb-6 font-display text-[21px] font-semibold tracking-[-0.02em]">{title}</h2>
+        <header className="mb-6 flex items-start justify-between gap-4">
+          <h2 className="font-display text-[21px] font-semibold tracking-[-0.02em]">{title}</h2>
+          <button type="button" onClick={onClose} aria-label="Fechar" className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-full bg-fill-soft text-fg-2 hover:text-fg">
+            <Icon name="fechar" className="size-4" />
+          </button>
+        </header>
         {children}
       </div>
     </div>,
@@ -64,7 +76,7 @@ function ContractFields({ value }: { value?: ContractValues }) {
     <>
       <Label text="Início"><input name="startOn" type="date" required defaultValue={value?.startOn ?? todayISO()} className={field} /></Label>
       <Label text="Fim"><input name="endOn" type="date" defaultValue={value?.endOn ?? ''} className={field} /></Label>
-      <Label text="Dia de cobrança"><input name="billingDay" type="number" min={1} max={28} placeholder="ex.: 10" defaultValue={value?.billingDay ?? ''} className={field} /></Label>
+      <Label text="Dia de cobrança" hint="Vence nesse dia dentro de cada mês de vigência, que conta da data de início."><input name="billingDay" type="number" min={1} max={28} placeholder="ex.: 10" defaultValue={value?.billingDay ?? ''} className={field} /></Label>
       <Label text="Fidelidade, em meses"><input name="loyaltyMonths" type="number" min={0} max={120} placeholder="sem fidelidade" defaultValue={value?.loyaltyMonths ?? ''} className={field} /></Label>
       <Label text="Reajuste">
         <select name="adjustIndex" defaultValue={value?.adjustIndex ?? ''} className={field}>
@@ -148,7 +160,7 @@ export function NewClientButton({ people, segments, meId, services }: { people: 
         <Sheet title="Novo cliente" onClose={() => setOpen(false)}>
           <form
             className="grid gap-5 sm:grid-cols-2"
-            action={(form) =>
+            onSubmit={onForm((form) =>
               start(async () => {
                 const r = await createClient({
                   tradeName: String(form.get('tradeName') ?? ''),
@@ -162,7 +174,7 @@ export function NewClientButton({ people, segments, meId, services }: { people: 
                 });
                 if (r && !r.ok) toast(r.error);
               })
-            }
+            )}
           >
             <SectionTitle>Empresa</SectionTitle>
             <Label text="Nome do cliente" className="sm:col-span-2"><input name="tradeName" required autoFocus className={field} /></Label>
@@ -213,31 +225,12 @@ export function ClientActions({ accountId, types, reasons, signals }: { accountI
       <Button variant="secondary" size="sm" onClick={() => setOpen('saude')}>Saúde{signals.length ? ` · ${signals.length}` : ''}</Button>
 
       {open === 'conversa' ? (
-        <Sheet title="Registrar conversa" onClose={() => setOpen(null)}>
-          <form
-            className="grid gap-5 sm:grid-cols-2"
-            action={(form) =>
-              start(async () =>
-                done(
-                  await logInteraction({ accountId, typeId: Number(form.get('typeId')), at: String(form.get('at')), title: String(form.get('title') ?? ''), summary: String(form.get('summary') ?? ''), nextStep: String(form.get('nextStep') ?? '') }),
-                  'Conversa registrada.',
-                ),
-              )
-            }
-          >
-            <Label text="Tipo">
-              <select name="typeId" className={field}>{types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
-            </Label>
-            <Label text="Quando"><input name="at" type="date" defaultValue={todayISO()} className={field} /></Label>
-            <Label text="Assunto" className="sm:col-span-2"><input name="title" required autoFocus className={field} /></Label>
-            <Label text="O que foi falado" className="sm:col-span-2"><textarea name="summary" rows={4} className={cx(field, 'h-auto py-2.5 leading-relaxed')} /></Label>
-            <Label text="Próximo passo" className="sm:col-span-2"><input name="nextStep" className={field} /></Label>
-            <div className="flex justify-end gap-2 sm:col-span-2">
-              <Button variant="ghost" onClick={() => setOpen(null)}>Cancelar</Button>
-              <Button type="submit" disabled={pending}>Registrar</Button>
-            </div>
-          </form>
-        </Sheet>
+        <InteractionSheet
+          title="Registrar conversa"
+          types={types}
+          onClose={() => setOpen(null)}
+          onSave={async (v) => done(await logInteraction({ accountId, ...v }), v.at > todayISO() ? 'Agendada. Aparece na agenda do cliente.' : 'Conversa registrada.')}
+        />
       ) : null}
 
       {open === 'saude' ? (
@@ -260,7 +253,7 @@ export function ClientActions({ accountId, types, reasons, signals }: { accountI
           )}
           <form
             className="grid gap-5 sm:grid-cols-2"
-            action={(form) => start(async () => done(await raiseSignal({ accountId, level: form.get('level') === 'risco' ? 'risco' : 'atencao', reasonId: Number(form.get('reasonId')), note: String(form.get('note') ?? '') }), 'Sinal registrado.'))}
+            onSubmit={onForm((form) => start(async () => done(await raiseSignal({ accountId, level: form.get('level') === 'risco' ? 'risco' : 'atencao', reasonId: Number(form.get('reasonId')), note: String(form.get('note') ?? '') }), 'Sinal registrado.')))}
           >
             <Label text="Nível">
               <select name="level" className={field}><option value="atencao">Atenção</option><option value="risco">Risco</option></select>
@@ -292,7 +285,7 @@ export function EditContractButton({ contractId, status, value }: { contractId: 
         <Sheet title="Editar contrato" onClose={() => setOpen(false)}>
           <form
             className="grid gap-5 sm:grid-cols-2"
-            action={(form) =>
+            onSubmit={onForm((form) =>
               start(async () => {
                 const st = String(form.get('status'));
                 const r = await updateContract(contractId, { ...readContract(form), status: st === 'pausado' || st === 'encerrado' ? st : 'ativo' });
@@ -301,7 +294,7 @@ export function EditContractButton({ contractId, status, value }: { contractId: 
                 setOpen(false);
                 router.refresh();
               })
-            }
+            )}
           >
             <Label text="Situação" className="sm:col-span-2">
               <select name="status" defaultValue={status === 'rascunho' ? 'ativo' : status} className={field}>
@@ -317,6 +310,117 @@ export function EditContractButton({ contractId, status, value }: { contractId: 
             </div>
           </form>
         </Sheet>
+      ) : null}
+    </>
+  );
+}
+
+
+/** Renovar sem abrir o contrato inteiro: escolhe por quanto tempo e pronto. */
+export function RenewContractButton({ contractId, endOn }: { contractId: number; endOn: string }) {
+  const [open, setOpen] = useState(false);
+  const [pending, start] = useTransition();
+  const toast = useToast();
+  const router = useRouter();
+  return (
+    <>
+      <Button size="sm" onClick={() => setOpen(true)}>Renovar</Button>
+      {open ? (
+        <Sheet title="Renovar contrato" onClose={() => setOpen(false)}>
+          <form
+            className="grid gap-5"
+            onSubmit={onForm((form) =>
+              start(async () => {
+                const r = await renewContract(contractId, { months: Number(form.get('months')), note: String(form.get('note') ?? '') });
+                if (!r.ok) return toast(r.error);
+                toast('Contrato renovado.');
+                setOpen(false);
+                router.refresh();
+              })
+            )}
+          >
+            <p className="text-[13px] text-fg-2">Hoje termina em {endOn.split('-').reverse().join('/')}. A renovação conta a partir daí.</p>
+            <Label text="Renovar por">
+              <select name="months" defaultValue="12" className={field}>
+                {[3, 6, 12, 24].map((m) => <option key={m} value={m}>{m} meses</option>)}
+              </select>
+            </Label>
+            <Label text="Observação"><input name="note" placeholder="Opcional: o que foi combinado" className={field} /></Label>
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setOpen(false)}>Cancelar</Button>
+              <Button type="submit" disabled={pending}>{pending ? 'Renovando…' : 'Renovar'}</Button>
+            </div>
+          </form>
+        </Sheet>
+      ) : null}
+    </>
+  );
+}
+
+export type InteractionValue = { typeId: number; at: string; title: string; summary: string; nextStep: string; nextOn?: string };
+
+/** Conversa registrada ou marcada (data futura vai para a agenda). Serve para criar e para corrigir. */
+function InteractionSheet({ title, types, value, onClose, onSave, onDelete }: { title: string; types: Option[]; value?: InteractionValue; onClose: () => void; onSave: (v: InteractionValue) => Promise<void>; onDelete?: () => Promise<void> }) {
+  const [pending, start] = useTransition();
+  return (
+    <Sheet title={title} onClose={onClose}>
+      <form
+        className="grid gap-5 sm:grid-cols-2"
+        onSubmit={onForm((form) =>
+          start(() => onSave({ typeId: Number(form.get('typeId')), at: String(form.get('at')), title: String(form.get('title') ?? ''), summary: String(form.get('summary') ?? ''), nextStep: String(form.get('nextStep') ?? ''), nextOn: String(form.get('nextOn') ?? '') })),
+        )}
+      >
+        <Label text="Tipo">
+          <select name="typeId" defaultValue={value?.typeId} className={field}>{types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
+        </Label>
+        <Label text="Data">
+          <input name="at" type="date" defaultValue={value?.at ?? todayISO()} className={field} />
+          <span className="text-[12px] text-fg-3">Data futura fica na agenda do cliente.</span>
+        </Label>
+        <Label text="Assunto" className="sm:col-span-2"><input name="title" required autoFocus defaultValue={value?.title} className={field} /></Label>
+        <Label text="O que foi falado" className="sm:col-span-2"><textarea name="summary" rows={4} defaultValue={value?.summary} className={cx(field, 'h-auto py-2.5 leading-relaxed')} /></Label>
+        <Label text="Próximo passo"><input name="nextStep" placeholder="Ex.: conferir o pagamento" defaultValue={value?.nextStep} className={field} /></Label>
+        {value ? <span /> : (
+          <Label text="Para quando">
+            <input name="nextOn" type="date" className={field} />
+            <span className="text-[12px] text-fg-3">Com data, vira uma tarefa sua.</span>
+          </Label>
+        )}
+        <div className="flex items-center justify-end gap-2 sm:col-span-2">
+          {onDelete ? (
+            <button type="button" disabled={pending} onClick={() => start(onDelete)} className="mr-auto cursor-pointer text-[13px] font-medium text-bad hover:underline">Apagar</button>
+          ) : null}
+          <Button variant="ghost" onClick={onClose}>Cancelar</Button>
+          <Button type="submit" disabled={pending}>{pending ? 'Salvando…' : 'Salvar'}</Button>
+        </div>
+      </form>
+    </Sheet>
+  );
+}
+
+/** Corrigir ou apagar uma conversa do histórico. */
+export function EditInteractionButton({ id, types, value }: { id: number; types: Option[]; value: InteractionValue }) {
+  const [open, setOpen] = useState(false);
+  const toast = useToast();
+  const router = useRouter();
+  const done = (r: { ok: boolean; error?: string }, msg: string) => {
+    if (!r.ok) return toast(r.error ?? 'Não deu certo.');
+    toast(msg);
+    setOpen(false);
+    router.refresh();
+  };
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} className="cursor-pointer rounded-ctl px-2 py-1 text-[12.5px] font-medium text-fg-3 hover:bg-hover hover:text-fg">Editar</button>
+      {open ? (
+        <InteractionSheet
+          title="Editar conversa"
+          types={types}
+          value={value}
+          onClose={() => setOpen(false)}
+          onSave={async (v) => done(await updateInteraction(id, v), 'Conversa salva.')}
+          onDelete={async () => done(await deleteInteraction(id), 'Conversa apagada.')}
+        />
       ) : null}
     </>
   );

@@ -3,6 +3,7 @@ import 'server-only';
 import { and, asc, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm';
 
 import { db } from '@/db';
+import { todayISO } from '@/lib/format';
 import { accounts, environments, grants, memberships, pages, people, permissions, projects, roles, tasks } from '@/db/schema';
 import type { Reach } from './reach';
 import type { Me } from './session';
@@ -22,7 +23,10 @@ export async function reachOf(me: Me): Promise<Reach> {
 
 /** De quem a pessoa enxerga o trabalho: só dela, dela e de quem se reporta a ela, do time inteiro, ou de todos. */
 export async function peopleInReach(me: Me): Promise<number[] | 'all'> {
-  const reach = await reachOf(me);
+  return peopleFor(me, await reachOf(me));
+}
+
+async function peopleFor(me: Me, reach: Reach): Promise<number[] | 'all'> {
   if (reach === 'tudo') return 'all';
   if (reach === 'proprio') return [me.id];
   const current = isNull(memberships.endOn);
@@ -41,7 +45,7 @@ export async function peopleInReach(me: Me): Promise<number[] | 'all'> {
 export async function visibleAccountIds(me: Me): Promise<number[] | 'all'> {
   const who = await peopleInReach(me);
   if (who === 'all') return 'all';
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayISO();
   const own = await db.select({ id: accounts.id }).from(accounts).where(inArray(accounts.ownerId, who));
   const granted = await db
     .select({ id: grants.objectId })
@@ -52,6 +56,27 @@ export async function visibleAccountIds(me: Me): Promise<number[] | 'all'> {
     .from(projects)
     .where(and(sql`${projects.accountId} is not null`, or(inArray(projects.ownerId, who), inArray(projects.id, db.select({ id: tasks.projectId }).from(tasks).where(inArray(tasks.assigneeId, who))))));
   return [...new Set([...own, ...granted, ...working].map((row) => row.id!))];
+}
+
+/**
+ * Editar a conta (empresa, contatos, listas) segue a permissão conta/editar do papel,
+ * configurável em Ajustes > Equipe. Vale para contas de quem está nesse alcance como
+ * dono ou responsável por um serviço; ter só uma tarefa na conta não dá direito de editar.
+ */
+export async function canEditAccount(me: Me, accountId: number): Promise<boolean> {
+  if (me.role === 'diretoria') return true;
+  const [row] = await db
+    .select({ scope: permissions.scope })
+    .from(permissions)
+    .innerJoin(roles, eq(roles.id, permissions.roleId))
+    .where(and(eq(roles.key, me.role), eq(permissions.resource, 'conta'), eq(permissions.action, 'editar')))
+    .limit(1);
+  const who = await peopleFor(me, row?.scope ?? 'proprio');
+  if (who === 'all') return true;
+  const [own] = await db.select({ id: accounts.id }).from(accounts).where(and(eq(accounts.id, accountId), inArray(accounts.ownerId, who)));
+  if (own) return true;
+  const [serves] = await db.select({ id: projects.id }).from(projects).where(and(eq(projects.accountId, accountId), inArray(projects.ownerId, who))).limit(1);
+  return Boolean(serves);
 }
 
 export async function canSeeAccount(me: Me, accountId: number): Promise<boolean> {

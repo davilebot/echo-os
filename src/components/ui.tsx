@@ -148,7 +148,8 @@ export function PageHeader({ eyebrow, title, actions }: { eyebrow?: ReactNode; t
     >
       {/* Mesma largura do conteúdo: o título alinha com o que vem embaixo. */}
       <div className="mx-auto flex w-full max-w-[1180px] flex-wrap items-end gap-x-8 gap-y-4">
-        <div className="min-w-0 flex-1">
+        {/* A base de 15rem faz as ações descerem no celular em vez de passarem por cima do título. */}
+        <div className="min-w-0 flex-1 basis-60">
           {eyebrow ? <div className="caps">{eyebrow}</div> : null}
           <h1 className="mt-1.5 font-display text-[28px] leading-tight font-bold tracking-[-0.035em] text-balance md:text-[34px]">{title}</h1>
         </div>
