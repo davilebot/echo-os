@@ -442,9 +442,10 @@ function Connections({ detail }: { detail: AccountDetail }) {
 }
 
 async function ServicesTab({ id, detail, money$, today, me }: { id: number; detail: AccountDetail; money$: boolean; today: string; me: Me }) {
-  const [options, catalog] = await Promise.all([
+  const [options, catalog, { motivo_encerramento: closeReasons }] = await Promise.all([
     taskOptions(),
     db.select({ id: servicesTable.id, name: servicesTable.name, billing: servicesTable.billingDefault, routines: sql<number>`(select count(*) from project_templates r where r.service_id = "services"."id")::int` }).from(servicesTable).where(sql`${servicesTable.active}`).orderBy(asc(servicesTable.name)),
+    listOptions(['motivo_encerramento']),
   ]);
   const people = options.people;
   const items = detail.contracts.flatMap((c) => c.items.map((i) => ({ ...i, contract: c })));
@@ -463,7 +464,7 @@ async function ServicesTab({ id, detail, money$, today, me }: { id: number; deta
           <Card
             key={c.id}
             title={<span className="flex items-center gap-3">Contrato<Badge tone={c.status === 'ativo' ? 'green' : c.status === 'pausado' ? 'amber' : 'gray'} dot>{c.status === 'ativo' ? 'Ativo' : c.status === 'pausado' ? 'Pausado' : c.status === 'encerrado' ? 'Encerrado' : 'Rascunho'}</Badge></span>}
-            actions={canEdit ? <div className="flex gap-2">{c.endOn && c.status === 'ativo' && daysBetween(today, c.endOn) <= 60 ? <RenewContractButton contractId={c.id} endOn={c.endOn} /> : null}<EditContractButton contractId={c.id} status={c.status} value={{ startOn: c.startOn, endOn: c.endOn, autoRenew: c.autoRenew, billingDay: c.billingDay, loyaltyMonths: c.loyaltyMonths, adjustIndex: c.adjustIndex, adjustMonth: c.adjustMonth, documentUrl: c.documentUrl }} /></div> : null}
+            actions={canEdit ? <div className="flex gap-2">{c.endOn && c.status === 'ativo' && daysBetween(today, c.endOn) <= 60 ? <RenewContractButton contractId={c.id} endOn={c.endOn} /> : null}<EditContractButton contractId={c.id} status={c.status} closeReasons={closeReasons} value={{ startOn: c.startOn, endOn: c.endOn, autoRenew: c.autoRenew, billingDay: c.billingDay, loyaltyMonths: c.loyaltyMonths, adjustIndex: c.adjustIndex, adjustMonth: c.adjustMonth, documentUrl: c.documentUrl }} /></div> : null}
             footer={
               money$ && c.status === 'ativo' ? (
                 <span>

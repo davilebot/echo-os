@@ -64,7 +64,7 @@ export type TaskDetail = {
   before: Array<{ id: number; title: string; done: boolean; lag: number }>;
   after: Array<{ id: number; title: string; done: boolean; lag: number }>;
   /** Tarefa de entrega: tipo, volume do ciclo e quanto já foi entregue. */
-  delivery: { type: string; unit: string; counted: boolean; requiresIcp: boolean; requiresReview: boolean; volume: number | null; delivered: number } | null;
+  delivery: { type: string; unit: string; counted: boolean; requiresIcp: boolean; requiresReview: boolean; volume: number | null; delivered: number; topics: string[]; rejectReasons: Array<{ id: number; label: string }> } | null;
   deliveries: Array<{
     id: number;
     icp: number | null;
@@ -73,7 +73,7 @@ export type TaskDetail = {
     type: string;
     declared: number | null;
     link: string | null;
-    review: { approved: number; rejected: number; note: string | null } | null;
+    review: { approved: number; rejected: number; note: string | null; reasonId: number | null } | null;
     items: Array<{ id: number; name: string; cnpj: string | null; status: string; duplicate: boolean }>;
   }>;
   mentionedIn: Array<{ type: string; id: number; label: string }>;
@@ -220,6 +220,8 @@ export async function getTaskDetail(taskId: number): Promise<TaskDetail | null> 
   const ctx = await deliveryContext(taskId);
   const done = (c: StatusCategory) => c === 'concluido' || c === 'cancelado';
   const t = row.task;
+  // Opções das listas que a entrega usa: tema da sessão e motivo de rejeição na conferência.
+  const deliveryLists = ctx ? await db.select({ id: taxonomyValues.id, label: taxonomyValues.label, taxonomy: taxonomyValues.taxonomy }).from(taxonomyValues).where(and(inArray(taxonomyValues.taxonomy, ['tema_treinamento', 'motivo_rejeicao']), eq(taxonomyValues.active, true))).orderBy(asc(taxonomyValues.position)) : [];
   return {
     id: t.id,
     title: t.title,
@@ -243,7 +245,7 @@ export async function getTaskDetail(taskId: number): Promise<TaskDetail | null> 
     blockReasons,
     before: before.map((b) => ({ id: b.id, title: b.title, done: done(b.category), lag: b.lag })),
     after: after.map((b) => ({ id: b.id, title: b.title, done: done(b.category), lag: b.lag })),
-    delivery: ctx ? { type: ctx.type.name, unit: ctx.type.unit, counted: ctx.type.tracksItems, requiresIcp: ctx.type.requiresIcp, requiresReview: ctx.type.requiresReview, volume: ctx.volume, delivered: ctx.delivered } : null,
+    delivery: ctx ? { type: ctx.type.name, unit: ctx.type.unit, counted: ctx.type.tracksItems, requiresIcp: ctx.type.requiresIcp, requiresReview: ctx.type.requiresReview, volume: ctx.volume, delivered: ctx.delivered, topics: deliveryLists.filter((v) => v.taxonomy === 'tema_treinamento').map((v) => v.label), rejectReasons: deliveryLists.filter((v) => v.taxonomy === 'motivo_rejeicao').map(({ id, label }) => ({ id, label })) } : null,
     deliveries: dels.map((d) => {
       const review = reviews.find((r) => r.deliveryId === d.id);
       return {
@@ -254,7 +256,7 @@ export async function getTaskDetail(taskId: number): Promise<TaskDetail | null> 
         type: d.type,
         declared: d.declared,
         link: d.link,
-        review: review ? { approved: review.approved, rejected: review.rejected, note: review.note } : null,
+        review: review ? { approved: review.approved, rejected: review.rejected, note: review.note, reasonId: review.reasonId } : null,
         items: items.filter((i) => i.deliveryId === d.id).map((i) => ({ id: i.id, name: i.name, cnpj: i.cnpj, status: i.status, duplicate: repeated.has(`${d.id}:${i.orgId}`) })),
       };
     }),

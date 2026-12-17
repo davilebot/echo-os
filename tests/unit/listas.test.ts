@@ -1,6 +1,7 @@
 import { and, eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 
+import { updateContract } from '@/app/(app)/account-actions';
 import { saveContact, updateCompany } from '@/app/(app)/company-actions';
 import { addListValue, createList, deleteList, mergeListValues, updateListStructure, updateListValue } from '@/app/(app)/list-actions';
 import { db } from '@/db';
@@ -94,5 +95,17 @@ describe('listas estruturadas', () => {
     const primaries = await db.select().from(s.accountContacts).where(and(eq(s.accountContacts.accountId, horizonte), eq(s.accountContacts.primary, true)));
     expect(primaries.map((p) => p.contactId)).toEqual([rita.id]);
     expect((await updateCompany(horizonte, { ...blankCompany, tradeName: 'Horizonte Estúdio', segmentId: ceo })).ok).toBe(false);
+  });
+
+  it('encerrar contrato pede o motivo da lista de encerramento', async () => {
+    await actAs(DAVI);
+    const [c] = await db.select().from(s.contracts).where(eq(s.contracts.status, 'ativo')).limit(1);
+    const input = { startOn: c.startOn, endOn: c.endOn ?? '', autoRenew: c.autoRenew, billingDay: c.billingDay, loyaltyMonths: c.loyaltyMonths, adjustIndex: c.adjustIndex, adjustMonth: c.adjustMonth, documentUrl: c.documentUrl ?? '', status: 'encerrado' as const };
+    expect(await updateContract(c.id, input)).toMatchObject({ ok: false, error: 'Diga por que o contrato foi encerrado.' });
+    expect(await updateContract(c.id, { ...input, reasonId: await valueId('motivo_rejeicao', 'Duplicada') })).toMatchObject({ ok: false });
+    const preco = await valueId('motivo_encerramento', 'Preço');
+    expect(await updateContract(c.id, { ...input, reasonId: preco })).toEqual({ ok: true });
+    const [change] = await db.select().from(s.contractChanges).where(and(eq(s.contractChanges.contractId, c.id), eq(s.contractChanges.kind, 'encerramento')));
+    expect(change.reasonId).toBe(preco);
   });
 });

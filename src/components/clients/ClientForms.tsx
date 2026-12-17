@@ -384,8 +384,9 @@ export function ClientActions({ accountId, types, reasons, signals }: { accountI
   );
 }
 
-export function EditContractButton({ contractId, status, value }: { contractId: number; status: string; value: ContractValues }) {
+export function EditContractButton({ contractId, status, value, closeReasons }: { contractId: number; status: string; value: ContractValues; closeReasons: Option[] }) {
   const [open, setOpen] = useState(false);
+  const [next, setNext] = useState(status === 'rascunho' ? 'ativo' : status);
   const [pending, start] = useTransition();
   const toast = useToast();
   const router = useRouter();
@@ -399,7 +400,7 @@ export function EditContractButton({ contractId, status, value }: { contractId: 
             onSubmit={onForm((form) =>
               start(async () => {
                 const st = String(form.get('status'));
-                const r = await updateContract(contractId, { ...readContract(form), status: st === 'pausado' || st === 'encerrado' ? st : 'ativo' });
+                const r = await updateContract(contractId, { ...readContract(form), status: st === 'pausado' || st === 'encerrado' ? st : 'ativo', reasonId: Number(form.get('reasonId')) || null });
                 if (!r.ok) return toast(r.error);
                 toast('Contrato salvo.');
                 setOpen(false);
@@ -408,12 +409,20 @@ export function EditContractButton({ contractId, status, value }: { contractId: 
             )}
           >
             <Label text="Situação" className="sm:col-span-2">
-              <select name="status" defaultValue={status === 'rascunho' ? 'ativo' : status} className={field}>
+              <select name="status" value={next} onChange={(e) => setNext(e.target.value)} className={field}>
                 <option value="ativo">Ativo</option>
                 <option value="pausado">Pausado: não gera cobrança enquanto estiver assim</option>
                 <option value="encerrado">Encerrado</option>
               </select>
             </Label>
+            {next === 'encerrado' && status !== 'encerrado' ? (
+              <Label text="Por que encerrou" className="sm:col-span-2">
+                <select name="reasonId" required className={field} defaultValue="">
+                  <option value="" disabled>Escolha o motivo</option>
+                  {closeReasons.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                </select>
+              </Label>
+            ) : null}
             <ContractFields value={value} />
             <div className="flex justify-end gap-2 sm:col-span-2">
               <Button variant="ghost" onClick={() => setOpen(false)}>Cancelar</Button>

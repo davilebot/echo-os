@@ -85,6 +85,13 @@
       "when": 1797464662216,
       "tag": "0011_estado_separado_da_regiao",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797467180862,
+      "tag": "0012_temas_e_motivos_em_uso",
+      "breakpoints": true
     }
   ]
 }

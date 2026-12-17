@@ -666,6 +666,8 @@ export const deliveries = pgTable('deliveries', {
   link: text('link'),
   /** Sessão: o tema tratado. Lista: uma observação curta. */
   topic: text('topic'),
+  /** O tema da lista Temas de treinamento, quando o texto casa com um valor ou apelido. */
+  topicId: integer('topic_id').references(() => taxonomyValues.id),
   /** Chave gerada quando o formulário abre: o mesmo envio repetido não vira outra parcial. */
   requestKey: text('request_key').unique(),
   deliveredById: integer('delivered_by_id').notNull().references(() => people.id),
@@ -692,6 +694,8 @@ export const deliveryReviews = pgTable('delivery_reviews', {
   reviewerId: integer('reviewer_id').notNull().references(() => people.id),
   reviewedOn: date('reviewed_on').notNull(),
   approved: integer('approved').notNull(),
+  /** Motivo principal das rejeições, da lista Motivos de rejeição. */
+  reasonId: integer('reason_id').references(() => taxonomyValues.id),
   rejected: integer('rejected').notNull(),
   note: text('note'),
 });
