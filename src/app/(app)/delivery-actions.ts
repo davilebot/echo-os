@@ -4,11 +4,12 @@ import { and, eq, inArray } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 
 import { db } from '@/db';
-import { auditLog, deliveredItems, deliveries, deliveryReviews, organizations, tasks } from '@/db/schema';
+import { auditLog, deliveredItems, deliveries, deliveryReviews, organizations, tasks, taxonomyValues } from '@/db/schema';
 import { visibleProjectIds } from '@/lib/access';
 import { deliveryContext } from '@/lib/deliveries';
 import { shortDate, todayISO } from '@/lib/format';
 import { icpOnDate } from '@/lib/icp';
+import { findValue } from '@/lib/lists';
 import { openCycleOnFirstDelivery } from '@/lib/routine-engine';
 import { getMe } from '@/lib/session';
 
@@ -41,6 +42,13 @@ function parseCompanies(text: string) {
  * inclusive quando é registrada depois. Com a lista de CNPJs, a quantidade é a
  * lista; sem ela, vale a quantidade informada.
  */
+/** Tema escrito na sessão: se casar com a lista Temas de treinamento (nome ou apelido), fica ligado a ele. */
+async function topicId(topic: string | undefined) {
+  if (!topic?.trim()) return null;
+  const temas = await db.select().from(taxonomyValues).where(eq(taxonomyValues.taxonomy, 'tema_treinamento'));
+  return findValue(temas, topic)?.id ?? null;
+}
+
 export async function recordDelivery(taskId: number, input: { deliveredOn: string; quantity: number | null; link: string; companies: string; topic?: string; requestKey?: string }): Promise<Result> {
   const { me, ok } = await canWork(taskId);
   if (!ok) return { ok: false, error: 'Sem acesso a esta tarefa.' };
@@ -63,7 +71,7 @@ export async function recordDelivery(taskId: number, input: { deliveredOn: strin
     // Clique duplo ou reenvio do mesmo formulário: a chave repetida não grava de novo.
     const [delivery] = await tx
       .insert(deliveries)
-      .values({ taskId, contractItemId: ctx.contractItemId, typeId: ctx.type.id, icpVersionId: icp?.id ?? null, deliveredOn: input.deliveredOn, declaredQty: rows.length ? null : quantity, link: input.link.trim() || null, topic: input.topic?.trim() || null, requestKey: input.requestKey || null, deliveredById: me.id })
+      .values({ taskId, contractItemId: ctx.contractItemId, typeId: ctx.type.id, icpVersionId: icp?.id ?? null, deliveredOn: input.deliveredOn, declaredQty: rows.length ? null : quantity, link: input.link.trim() || null, topic: input.topic?.trim() || null, topicId: await topicId(input.topic), requestKey: input.requestKey || null, deliveredById: me.id })
       .onConflictDoNothing({ target: deliveries.requestKey })
       .returning({ id: deliveries.id });
     if (!delivery) return false;
@@ -84,16 +92,21 @@ export async function recordDelivery(taskId: number, input: { deliveredOn: strin
 }
 
 /** Conferência interna de uma parcial: quantas passaram e quantas não. Conferir de novo substitui. */
-export async function reviewDelivery(deliveryId: number, input: { approved: number; rejected: number; note: string }): Promise<Result> {
+export async function reviewDelivery(deliveryId: number, input: { approved: number; rejected: number; note: string; reasonId?: number | null }): Promise<Result> {
   const [delivery] = await db.select().from(deliveries).where(eq(deliveries.id, deliveryId));
   if (!delivery) return { ok: false, error: 'Entrega não encontrada.' };
   const { me, ok } = await canWork(delivery.taskId);
   if (!ok) return { ok: false, error: 'Sem acesso a esta entrega.' };
   if (![input.approved, input.rejected].every((n) => Number.isInteger(n) && n >= 0) || input.approved + input.rejected === 0) return { ok: false, error: 'Informe quantas foram aprovadas e quantas rejeitadas.' };
+  const reasonId = input.rejected > 0 ? (input.reasonId ?? null) : null;
+  if (reasonId) {
+    const [ok] = await db.select({ id: taxonomyValues.id }).from(taxonomyValues).where(and(eq(taxonomyValues.id, reasonId), eq(taxonomyValues.taxonomy, 'motivo_rejeicao')));
+    if (!ok) return { ok: false, error: 'Escolha o motivo da lista.' };
+  }
   const today = todayISO();
   await db.transaction(async (tx) => {
     await tx.delete(deliveryReviews).where(and(eq(deliveryReviews.deliveryId, deliveryId)));
-    await tx.insert(deliveryReviews).values({ deliveryId, reviewerId: me.id, reviewedOn: today, approved: input.approved, rejected: input.rejected, note: input.note.trim() || null });
+    await tx.insert(deliveryReviews).values({ deliveryId, reviewerId: me.id, reviewedOn: today, approved: input.approved, rejected: input.rejected, reasonId, note: input.note.trim() || null });
   });
   revalidatePath('/', 'layout');
   return { ok: true };

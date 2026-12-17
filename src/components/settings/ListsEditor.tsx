@@ -30,7 +30,7 @@ import { useToast } from '@/components/toast';
 import { Sheet } from '@/components/sheet';
 import { Badge, Button, Input, Select, Textarea, type BadgeTone } from '@/components/ui';
 import type { ListField, ListTarget } from '@/db/schema';
-import { LIST_GROUPS, type ListGroup } from '@/lib/lists';
+import { LIST_GROUPS, SYSTEM_LISTS, type ListGroup } from '@/lib/lists';
 
 export type ListValue = {
   id: number;
@@ -129,7 +129,8 @@ export function ListsEditor({ lists, catalog, looseTitles }: { lists: EditableLi
       router.refresh();
     });
 
-  const grouped = LIST_GROUPS.map((g) => ({ ...g, lists: lists.filter((l) => l.group === g.key) })).filter((g) => g.lists.length || g.key === 'livres');
+  const rank = (key: string) => { const i = SYSTEM_LISTS.findIndex((l) => l.key === key); return i < 0 ? SYSTEM_LISTS.length : i; };
+  const grouped = LIST_GROUPS.map((g) => ({ ...g, lists: lists.filter((l) => l.group === g.key).sort((a, b) => rank(a.key) - rank(b.key)) })).filter((g) => g.lists.length || g.key === 'livres');
 
   return (
     <div className={cx('grid gap-4 md:grid-cols-[232px_minmax(0,1fr)] md:items-start', pending && 'opacity-90')}>
@@ -395,7 +396,8 @@ function Row({
     ...(canToggle ? [{ label: value.active ? 'Desativar' : 'Reativar', onSelect: onToggle }] : []),
     ...(canToggle && value.used === 0 ? [{ label: 'Excluir', danger: true, onSelect: onDelete }] : []),
   ];
-  const aliases = value.aliases ?? [];
+  // Apelido igual à descrição (ex.: SP com "São Paulo") não precisa aparecer duas vezes.
+  const aliases = (value.aliases ?? []).filter((x) => x !== value.description);
 
   return (
     <tr

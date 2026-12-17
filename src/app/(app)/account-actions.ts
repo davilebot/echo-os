@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 
 import { db } from '@/db';
+import { UFS } from '@/lib/estados';
 import { accountContacts, accounts, auditLog, contacts, contractChanges, handoffs, type ContactRole, contractItems, contracts, healthSignals, interactionParticipants, interactions, organizations, people, projects, services, taxonomyValues, type Billing } from '@/db/schema';
 import { canSeeAccount } from '@/lib/access';
 import { ensureBilling, ensureCustomer, type BillingType } from '@/lib/asaas';
@@ -83,8 +84,10 @@ async function insertClient(actorId: number, input: ClientInput, inside?: (tx: T
     if (dup) return { ok: false, error: dup.id ? 'Já existe um cliente com esse CNPJ.' : 'Essa empresa já existe na base (veio de uma entrega). Fale com o suporte para virar cliente.' };
   }
 
+  const uf = input.uf.trim().toUpperCase() || null;
+  if (uf && !UFS.some(([code]) => code === uf)) return { ok: false, error: 'Escolha o estado da lista.' };
   const id = await db.transaction(async (tx) => {
-    const [org] = await tx.insert(organizations).values({ tradeName, cnpj, city: input.city.trim() || null, uf: input.uf.trim().toUpperCase().slice(0, 2) || null, segmentId: input.segmentId }).returning();
+    const [org] = await tx.insert(organizations).values({ tradeName, cnpj, city: input.city.trim() || null, uf, segmentId: input.segmentId }).returning();
     const [account] = await tx.insert(accounts).values({ organizationId: org.id, ownerId: input.ownerId }).returning();
     const [contract] = await tx.insert(contracts).values({ accountId: account.id, title: `Contrato ${tradeName}`, signedOn: input.contract.startOn, ...contractValues(input.contract) }).returning();
     await tx.insert(auditLog).values({ entityType: 'contrato', entityId: contract.id, field: 'criado', after: tradeName as never, actorId });
@@ -176,7 +179,7 @@ export async function resolveSignal(signalId: number): Promise<Result> {
  * Edita o contrato. Pausar ou encerrar fica no histórico do contrato e tira o
  * contrato das cobranças futuras do financeiro (que só gera para contrato ativo).
  */
-export async function updateContract(contractId: number, input: ContractInput & { status: 'ativo' | 'pausado' | 'encerrado' }): Promise<Result> {
+export async function updateContract(contractId: number, input: ContractInput & { status: 'ativo' | 'pausado' | 'encerrado'; reasonId?: number | null }): Promise<Result> {
   const me = await getMe();
   const [contract] = await db.select().from(contracts).where(eq(contracts.id, contractId));
   if (!contract) return { ok: false, error: 'Contrato não encontrado.' };
@@ -184,11 +187,17 @@ export async function updateContract(contractId: number, input: ContractInput & 
   if (me.role !== 'diretoria' && account?.ownerId !== me.id) return { ok: false, error: 'Só a diretoria ou o dono da conta mexe no contrato.' };
   const bad = contractError(input);
   if (bad) return { ok: false, error: bad };
+  // Encerrar pede o motivo, da lista Motivos de encerramento.
+  const reasonId = input.status === 'encerrado' && contract.status !== 'encerrado' ? (input.reasonId ?? null) : null;
+  if (input.status === 'encerrado' && contract.status !== 'encerrado') {
+    const [ok] = reasonId ? await db.select({ id: taxonomyValues.id }).from(taxonomyValues).where(and(eq(taxonomyValues.id, reasonId), eq(taxonomyValues.taxonomy, 'motivo_encerramento'))) : [];
+    if (!ok) return { ok: false, error: 'Diga por que o contrato foi encerrado.' };
+  }
   const today = todayISO();
   await db.update(contracts).set({ ...contractValues(input), status: input.status, closedOn: input.status === 'encerrado' ? contract.closedOn ?? today : null }).where(eq(contracts.id, contractId));
   if (input.status !== contract.status) {
     const kind = input.status === 'pausado' ? 'pausa' : input.status === 'encerrado' ? 'encerramento' : 'retomada';
-    await db.insert(contractChanges).values({ contractId, kind, effectiveOn: today, authorId: me.id });
+    await db.insert(contractChanges).values({ contractId, kind, effectiveOn: today, reasonId: kind === 'encerramento' ? reasonId : null, authorId: me.id });
   }
   await syncContractCharges(me.id);
   await db.insert(auditLog).values({ entityType: 'contrato', entityId: contractId, field: 'editado', before: contract.status as never, after: input.status as never, actorId: me.id });

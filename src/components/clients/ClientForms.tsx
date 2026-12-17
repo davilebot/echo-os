@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 
 import { createClient, deleteInteraction, searchAutentique, logInteraction, updateInteraction, raiseSignal, renewContract, resolveSignal, updateContract, type ClientInput, type ContractInput, type ContractItemInput } from '@/app/(app)/account-actions';
 import { cx } from '@/components/cx';
+import { UFS } from '@/lib/estados';
 import { Icon } from '@/components/icons';
 import { useToast } from '@/components/toast';
 import { Button } from '@/components/ui';
@@ -297,7 +298,7 @@ export function ClientSheet({ people, segments, meId, services, initial, title, 
           </select>
         </Label>
         <Label text="Cidade"><input name="city" defaultValue={initial?.city} className={field} /></Label>
-        <Label text="UF"><input name="uf" maxLength={2} defaultValue={initial?.uf} className={field} /></Label>
+        <Label text="Estado"><select name="uf" defaultValue={initial?.uf?.toUpperCase() ?? ''} className={field}><option value="">Sem estado</option>{UFS.map(([uf, name]) => <option key={uf} value={uf}>{uf} · {name}</option>)}</select></Label>
         <Label text="Dono da conta" className="sm:col-span-2">
           <select name="ownerId" className={field} defaultValue={meId}>
             {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
@@ -383,8 +384,9 @@ export function ClientActions({ accountId, types, reasons, signals }: { accountI
   );
 }
 
-export function EditContractButton({ contractId, status, value }: { contractId: number; status: string; value: ContractValues }) {
+export function EditContractButton({ contractId, status, value, closeReasons }: { contractId: number; status: string; value: ContractValues; closeReasons: Option[] }) {
   const [open, setOpen] = useState(false);
+  const [next, setNext] = useState(status === 'rascunho' ? 'ativo' : status);
   const [pending, start] = useTransition();
   const toast = useToast();
   const router = useRouter();
@@ -398,7 +400,7 @@ export function EditContractButton({ contractId, status, value }: { contractId: 
             onSubmit={onForm((form) =>
               start(async () => {
                 const st = String(form.get('status'));
-                const r = await updateContract(contractId, { ...readContract(form), status: st === 'pausado' || st === 'encerrado' ? st : 'ativo' });
+                const r = await updateContract(contractId, { ...readContract(form), status: st === 'pausado' || st === 'encerrado' ? st : 'ativo', reasonId: Number(form.get('reasonId')) || null });
                 if (!r.ok) return toast(r.error);
                 toast('Contrato salvo.');
                 setOpen(false);
@@ -407,12 +409,20 @@ export function EditContractButton({ contractId, status, value }: { contractId: 
             )}
           >
             <Label text="Situação" className="sm:col-span-2">
-              <select name="status" defaultValue={status === 'rascunho' ? 'ativo' : status} className={field}>
+              <select name="status" value={next} onChange={(e) => setNext(e.target.value)} className={field}>
                 <option value="ativo">Ativo</option>
                 <option value="pausado">Pausado: não gera cobrança enquanto estiver assim</option>
                 <option value="encerrado">Encerrado</option>
               </select>
             </Label>
+            {next === 'encerrado' && status !== 'encerrado' ? (
+              <Label text="Por que encerrou" className="sm:col-span-2">
+                <select name="reasonId" required className={field} defaultValue="">
+                  <option value="" disabled>Escolha o motivo</option>
+                  {closeReasons.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                </select>
+              </Label>
+            ) : null}
             <ContractFields value={value} />
             <div className="flex justify-end gap-2 sm:col-span-2">
               <Button variant="ghost" onClick={() => setOpen(false)}>Cancelar</Button>

@@ -7,6 +7,7 @@ import { useState, useTransition } from 'react';
 import { removeContact, saveContact, setCompanyValue, updateCompany } from '@/app/(app)/company-actions';
 import { Label, Sheet, field } from '@/components/clients/ClientForms';
 import { cx } from '@/components/cx';
+import { UFS } from '@/lib/estados';
 import { Icon } from '@/components/icons';
 import { useToast } from '@/components/toast';
 import { Button } from '@/components/ui';
@@ -109,7 +110,7 @@ export function EditCompanyButton({ accountId, value, people, options, custom, c
             <ListSelect name="segmentId" label="Segmento" options={options.segmento} value={value.segmentId} empty="Sem segmento" listKey="segmento" canConfigure={canConfigure} />
             <ListSelect name="sizeId" label="Porte" options={options.porte} value={value.sizeId} empty="Sem porte" listKey="porte" canConfigure={canConfigure} />
             <Label text="Cidade"><input name="city" defaultValue={value.city ?? ''} className={field} /></Label>
-            <Label text="UF"><input name="uf" maxLength={2} defaultValue={value.uf ?? ''} className={cx(field, 'uppercase')} /></Label>
+            <Label text="Estado"><select name="uf" defaultValue={value.uf ?? ''} className={field}><option value="">Sem estado</option>{UFS.map(([uf, name]) => <option key={uf} value={uf}>{uf} · {name}</option>)}</select></Label>
             <ListSelect name="originId" label="Como chegou" options={options.origem_conta} value={value.originId} empty="Sem origem" listKey="origem_conta" canConfigure={canConfigure} />
             {people.length ? (
               <Label text="Dono da conta">

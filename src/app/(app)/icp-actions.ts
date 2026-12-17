@@ -11,7 +11,7 @@ import { getMe } from '@/lib/session';
 import { answerDecision } from './task-actions';
 import { findValue, sameText } from '@/lib/lists';
 
-const DIMENSION_NAME: Record<Dimension, string> = { segmento: 'Segmento', regiao: 'Região', porte: 'Porte', cargo: 'Cargo', area: 'Área', senioridade: 'Senioridade' };
+const DIMENSION_NAME: Record<Dimension, string> = { segmento: 'Segmento', estado: 'Estado', regiao: 'Região', porte: 'Porte', cargo: 'Cargo', area: 'Área', senioridade: 'Senioridade' };
 
 type Result = { ok: true } | { ok: false; error: string };
 const ISO = /^\d{4}-\d{2}-\d{2}$/;

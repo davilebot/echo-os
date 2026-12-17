@@ -12,6 +12,7 @@ import postgres from 'postgres';
 import bcrypt from 'bcryptjs';
 
 import * as s from '../src/db/schema';
+import { REGIONS, UFS } from '../src/lib/estados';
 import { SYSTEM_LISTS } from '../src/lib/lists';
 import { advanceRoutine, provisionItem } from '../src/lib/routine-engine';
 
@@ -121,7 +122,12 @@ async function main() {
   const tax = async (taxonomy: s.TaxonomyKey, labels: string[]) =>
     Object.fromEntries((await db.insert(s.taxonomyValues).values(labels.map((label, position) => ({ taxonomy, label, position }))).returning()).map((row) => [row.label, row.id]));
   const seg = await tax('segmento', ['Tecnologia B2B', 'Software para empresas', 'Indústria', 'Serviços profissionais', 'Varejo ao consumidor', 'Saúde', 'Logística', 'Educação']);
-  const reg = await tax('regiao', ['SP', 'RJ', 'MG', 'PR', 'SC', 'RS', 'Sul', 'Sudeste']);
+  // Regiões e Estados: a migração 0011 já cria num banco vazio, então aqui só completa o que faltar.
+  await db.insert(s.taxonomyValues).values(REGIONS.map((label, position) => ({ taxonomy: 'regiao', label, position }))).onConflictDoNothing();
+  const reg = Object.fromEntries((await db.select().from(s.taxonomyValues).where(eq(s.taxonomyValues.taxonomy, 'regiao'))).map((r) => [r.label, r.id]));
+  await db.insert(s.taxonomyValues).values(UFS.map(([uf, name, region], position) => ({ taxonomy: 'estado', label: uf, description: name, aliases: [name], position, attrs: { regiao: reg[region] } }))).onConflictDoNothing();
+  const est = Object.fromEntries((await db.select().from(s.taxonomyValues).where(eq(s.taxonomyValues.taxonomy, 'estado'))).map((r) => [r.label, r.id]));
+  await db.update(s.taxonomies).set({ fields: [{ key: 'regiao', label: 'Região', type: 'lista', list: 'regiao' }] }).where(eq(s.taxonomies.key, 'estado'));
   const size = await tax('porte', ['1 a 10', '11 a 50', '51 a 200', '201 a 1000', 'Mais de 1000']);
   const cargo = await tax('cargo', ['Diretor comercial', 'Gerente de vendas', 'Head de vendas', 'CEO', 'Gerente de marketing']);
   const area = await tax('area', ['Comercial', 'Marketing', 'Diretoria']);
@@ -134,10 +140,8 @@ async function main() {
   await tax('motivo_encerramento', ['Preço', 'Resultado abaixo do esperado', 'Mudança de estratégia do cliente', 'Encerramento da empresa']);
   const reject = await tax('motivo_rejeicao', ['Fora do ICP', 'Duplicada', 'Na base de exclusão', 'Dados incompletos']);
   // Mesma estrutura que a migração 0004 dá a um banco que já existia.
-  await db.update(s.taxonomies).set({ nested: true }).where(inArray(s.taxonomies.key, ['segmento', 'regiao', 'area']));
+  await db.update(s.taxonomies).set({ nested: true }).where(inArray(s.taxonomies.key, ['segmento', 'area']));
   await db.update(s.taxonomies).set({ fields: [{ key: 'area', label: 'Área', type: 'lista', list: 'area' }, { key: 'senioridade', label: 'Senioridade', type: 'lista', list: 'senioridade' }] }).where(eq(s.taxonomies.key, 'cargo'));
-  for (const uf of ['PR', 'SC', 'RS']) await db.update(s.taxonomyValues).set({ parentId: reg['Sul'] }).where(eq(s.taxonomyValues.id, reg[uf]));
-  for (const uf of ['SP', 'RJ', 'MG']) await db.update(s.taxonomyValues).set({ parentId: reg['Sudeste'] }).where(eq(s.taxonomyValues.id, reg[uf]));
   const cargoAttrs: Record<string, [string, string]> = { 'Diretor comercial': ['Comercial', 'Diretoria'], 'Gerente de vendas': ['Comercial', 'Gerência'], 'Head de vendas': ['Comercial', 'Diretoria'], CEO: ['Diretoria', 'Diretoria'], 'Gerente de marketing': ['Marketing', 'Gerência'] };
   for (const [label, [a, sn]] of Object.entries(cargoAttrs)) await db.update(s.taxonomyValues).set({ attrs: { area: area[a], senioridade: sen[sn] } }).where(eq(s.taxonomyValues.id, cargo[label]));
   await db.update(s.taxonomyValues).set({ aliases: ['Dir. Comercial', 'Diretor de vendas'] }).where(eq(s.taxonomyValues.id, cargo['Diretor comercial']));
@@ -475,7 +479,7 @@ async function main() {
     { versionId: icpH.id, dimension: 'segmento', operator: 'incluir', valueId: seg['Software para empresas'] },
     { versionId: icpH.id, dimension: 'segmento', operator: 'excluir', valueId: seg['Varejo ao consumidor'] },
     { versionId: icpH.id, dimension: 'regiao', operator: 'incluir', valueId: reg['Sul'] },
-    { versionId: icpH.id, dimension: 'regiao', operator: 'incluir', valueId: reg['SP'] },
+    { versionId: icpH.id, dimension: 'estado', operator: 'incluir', valueId: est['SP'] },
     { versionId: icpH.id, dimension: 'porte', operator: 'incluir', valueId: size['11 a 50'] },
     { versionId: icpH.id, dimension: 'porte', operator: 'incluir', valueId: size['51 a 200'] },
     { versionId: icpH.id, dimension: 'cargo', operator: 'incluir', valueId: cargo['Diretor comercial'] },

@@ -99,5 +99,11 @@ describe('entregas parciais', () => {
     expect(await reviewDelivery(d.id, { approved: 39, rejected: 1, note: '' })).toEqual({ ok: true });
     const reviews = await db.select().from(s.deliveryReviews).where(eq(s.deliveryReviews.deliveryId, d.id));
     expect(reviews.map((r) => r.approved)).toEqual([39]);
+    // Motivo principal vem da lista Motivos de rejeição; de outra lista é recusado.
+    const [fora] = await db.select().from(s.taxonomyValues).where(eq(s.taxonomyValues.label, 'Fora do ICP'));
+    const [bloqueio] = await db.select().from(s.taxonomyValues).where(eq(s.taxonomyValues.taxonomy, 'motivo_bloqueio')).limit(1);
+    expect((await reviewDelivery(d.id, { approved: 39, rejected: 1, note: '', reasonId: bloqueio.id })).ok).toBe(false);
+    expect(await reviewDelivery(d.id, { approved: 39, rejected: 1, note: '', reasonId: fora.id })).toEqual({ ok: true });
+    expect((await db.select().from(s.deliveryReviews).where(eq(s.deliveryReviews.deliveryId, d.id)))[0].reasonId).toBe(fora.id);
   });
 });

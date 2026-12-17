@@ -21,6 +21,8 @@ export const REFERENCES: Array<[table: string, column: string]> = [
   ['delivered_items', 'reason_id'],
   ['contacts', 'title_id'],
   ['record_values', 'value_id'],
+  ['deliveries', 'topic_id'],
+  ['delivery_reviews', 'reason_id'],
   // Valor com outros dentro dele (Sul › PR) conta como em uso.
   ['taxonomy_values', 'parent_id'],
 ];

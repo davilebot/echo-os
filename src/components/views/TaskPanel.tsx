@@ -391,7 +391,8 @@ export function TaskPanel() {
                     ) : (
                       <div className="grid gap-2 sm:grid-cols-[150px_1fr]">
                         <input name="deliveredOn" type="date" aria-label="Data em que aconteceu" required defaultValue={todayISO()} className={field} />
-                        <input name="topic" required aria-label="Tema tratado" placeholder="Tema tratado" className={field} />
+                        <input name="topic" required list="temas-da-sessao" autoComplete="off" aria-label="Tema tratado" placeholder="Tema tratado" className={field} />
+                        <datalist id="temas-da-sessao">{task.delivery.topics.map((t) => <option key={t} value={t} />)}</datalist>
                         <input name="link" type="url" aria-label="Link do material" placeholder="Link do material usado (https://)" className={cx(field, 'sm:col-span-2')} />
                       </div>
                     )}
@@ -417,6 +418,7 @@ export function TaskPanel() {
                           {d.link ? <a href={d.link} target="_blank" rel="noreferrer" className="text-accent hover:underline">{task.delivery?.counted === false ? 'material' : 'arquivo'}</a> : null}
                           {dup ? <Badge tone="amber">{dup === 1 ? '1 repetida' : `${dup} repetidas`}</Badge> : null}
                           {d.review ? <Badge tone={d.review.rejected ? 'amber' : 'green'}>{plural(d.review.approved, 'aprovada', 'aprovadas')}, {plural(d.review.rejected, 'rejeitada', 'rejeitadas')}</Badge> : task.delivery?.requiresReview ? <Badge tone="gray">Sem conferência</Badge> : null}
+                          {d.review?.rejected && d.review.reasonId ? <span className="text-fg-3">{task.delivery?.rejectReasons.find((r) => r.id === d.review!.reasonId)?.label}</span> : null}
                           <span className="ml-auto flex items-center gap-3">
                             {task.delivery?.requiresReview ? (
                               <button type="button" onClick={() => setReviewing(reviewing === d.id ? null : d.id)} className="cursor-pointer font-medium text-accent hover:underline">Conferir</button>
@@ -431,7 +433,7 @@ export function TaskPanel() {
                             className="grid gap-2 border-t border-line-soft p-3"
                             onSubmit={onForm((form) =>
                               run(async () => {
-                                const r = await reviewDelivery(d.id, { approved: Number(form.get('approved') || 0), rejected: Number(form.get('rejected') || 0), note: String(form.get('note') ?? '') });
+                                const r = await reviewDelivery(d.id, { approved: Number(form.get('approved') || 0), rejected: Number(form.get('rejected') || 0), reasonId: Number(form.get('reasonId')) || null, note: String(form.get('note') ?? '') });
                                 if (r.ok) setReviewing(null);
                                 return r;
                               }, 'Conferência registrada')
@@ -441,6 +443,12 @@ export function TaskPanel() {
                               <input name="approved" type="number" min={0} aria-label="Aprovadas" placeholder="Aprovadas" defaultValue={d.review?.approved ?? qty} className={field} />
                               <input name="rejected" type="number" min={0} aria-label="Rejeitadas" placeholder="Rejeitadas" defaultValue={d.review?.rejected ?? 0} className={field} />
                             </div>
+                            {task.delivery?.rejectReasons.length ? (
+                              <select name="reasonId" aria-label="Motivo principal das rejeições" defaultValue={d.review?.reasonId ?? ''} className={field}>
+                                <option value="">Motivo principal das rejeições (se houver)</option>
+                                {task.delivery.rejectReasons.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
+                              </select>
+                            ) : null}
                             <input name="note" aria-label="Observação da conferência" placeholder="O que apareceu na conferência" defaultValue={d.review?.note ?? ''} className={field} />
                             <div className="flex justify-end"><Button type="submit" size="sm" disabled={pending}>Salvar conferência</Button></div>
                           </form>

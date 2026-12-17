@@ -6,6 +6,7 @@ import { revalidatePath } from 'next/cache';
 import { db } from '@/db';
 import { accountContacts, accounts, auditLog, contacts, organizations, people, recordValues, taxonomies, taxonomyValues, type ContactRole } from '@/db/schema';
 import { canEditAccount } from '@/lib/access';
+import { UFS } from '@/lib/estados';
 import { findValue } from '@/lib/lists';
 import { getMe } from '@/lib/session';
 
@@ -87,7 +88,7 @@ export async function updateCompany(accountId: number, input: CompanyInput): Pro
     if (dup) return { ok: false, error: 'Outra empresa da base já tem esse CNPJ.' };
   }
   const uf = text(input.uf)?.toUpperCase() ?? null;
-  if (uf && !/^[A-Z]{2}$/.test(uf)) return { ok: false, error: 'UF com duas letras, como SP.' };
+  if (uf && !UFS.some(([code]) => code === uf)) return { ok: false, error: 'Escolha o estado da lista.' };
   const [account] = await db.select({ originId: accounts.originId, ownerId: accounts.ownerId }).from(accounts).where(eq(accounts.id, accountId));
   let ownerId = account?.ownerId;
   if (input.ownerId && input.ownerId !== account?.ownerId) {
